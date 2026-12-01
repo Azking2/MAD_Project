@@ -1,0 +1,26 @@
+gradle-wrapper.jar
+/.gradle
+/captures/
+/gradlew
+/gradlew.bat
+/local.properties
+GeneratedPluginRegistrant.java
+.cxx/
+
+# Remember to never publicly share your keystore.
+# See https://flutter.dev/to/reference-keystore
+key.properties
+**/*.keystore
+**/*.jks
+
+# Keep the wrapper files required to build this Flutter Android project.
+!gradle-wrapper.jar
+!gradlew
+!gradlew.bat
+
+# Keep the wrapper files required to build this Flutter Android project.
+!gradle-wrapper.jar
+!gradlew
+!gradlew.bat
+
+/.kotlin/
