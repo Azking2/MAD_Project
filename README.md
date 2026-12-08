@@ -4,6 +4,20 @@ Flutter/Dart Android app for the City Fish Landing Terminal lister workflow. The
 
 ## Run the connected demo
 
+### Windows with an Android emulator or a USB debugging phone
+
+Start an emulator in Android Studio or attach an authorized USB debugging phone. In PowerShell, from this folder, run:
+
+```powershell
+.\Start-ConnectedDemo.ps1
+```
+
+The launcher builds and opens the cashier, forwards a device-local port with ADB, then installs and opens Landing Ledger with matching settings. Keep the cashier open. Submit a listing from **New list** and find its receipt in **Lister listings**. Rerun the launcher after disconnecting the device or restarting the PC. Pairing settings are saved under `%LOCALAPPDATA%\ListLinkDAD`. The default SQLite database is `listlink.db` in that folder.
+
+Use `-DesktopProject 'C:\path\to\DAD_Project'` for a different checkout location, or `-DeviceId emulator-5554` to choose between devices.
+
+### Phone over trusted Wi-Fi
+
 1. Start DAD on the Windows PC with the mobile API enabled. Configure `LISTLINK_ENABLE_MOBILE_API=true`, `LISTLINK_MOBILE_API_KEY` (a shared classroom demo key), and `LISTLINK_API_URL=http://0.0.0.0:5097`. The API and desktop must use the same DAD database path.
 2. Find the PC's private LAN IPv4 address with `ipconfig`. Connect the Android phone and PC to the same trusted Wi-Fi. Allow TCP 5097 through Windows Firewall for the Private network.
 3. From this folder, run:
@@ -41,3 +55,21 @@ If `LISTLINK_API_BASE_URL` or `LISTLINK_API_KEY` is missing, catalog loading and
 ## Verify the client request mapping
 
 With Dart installed, run `dart --enable-asserts tool/mobile_api_client_smoke.dart`. This starts a local test endpoint and checks catalog parsing, API-key header use, the wholesale `tub` unit, request IDs, and parsing the server-issued receipt. The DAD repository's `dotnet test` suite also verifies an API listing is persisted into SQLite and read by a new desktop database context.
+
+## December 8, 2026 integration changes
+
+| Change | Why |
+| --- | --- |
+| Added `Start-ConnectedDemo.ps1` to select an authorized Android device, build and launch the cashier when its port is free, check access to the buyer catalog, and launch Flutter with matching settings. | A plain mobile launch could leave the URL and key unset. Both selectors then stayed empty, and retrying could never supply the missing settings. |
+| The launcher stores the per-port URL and generated key in `%LOCALAPPDATA%\ListLinkDAD\android-pairing-<port>.json` and uses ADB reverse forwarding to the PC loopback address. Use `-Port` if the default port is occupied by another service. | The same pairing can be reused across launches. An emulator or USB debugging phone can reach the cashier without a LAN address or firewall change. |
+| **New list** now explains how to pair an unconfigured app, shows when catalogs are loading, and disables **Review listing** during loading or after a catalog error. **Account** displays the catalog connection status or error. | Listers can tell when the buyer and fish selectors are ready and what to do when they are empty. |
+| The form identifies which buyer or fish selection is missing. Quantity and unit price must be positive and finite, and unit price accepts up to two decimal places. | Listers can correct the specific field before review, and the price they review matches the price sent to the cashier. |
+| Removed the inactive overflow button from the shared header. | It suggested a settings action even though pairing happens through the launcher. |
+
+The companion cashier now refreshes its open window after a successful SQLite save, explains that behavior on its dashboard, and stops the API once on exit so it can restart cleanly. DAD already owned the SQLite database and receipt numbers. MAD continues to show the current session in **Records** while the cashier retains the sale across restarts.
+
+### End-to-end verification
+
+On December 8, 2026, a lister using the Pixel 5 emulator submitted two tubs of Bangus at ₱125 each for Demo Buyer 1042. MAD displayed receipt `CF-20261208-4BC7D5DA`. The open cashier window automatically showed the same receipt with ₱250.00 awaiting payment. The receipt was still visible after restarting the cashier, and closing the cashier released its process. This sale used a disposable SQLite database. The apps were then launched against the normal cashier database and MAD loaded its buyer and fish catalogs.
+
+All eight desktop tests passed, the Dart API client smoke test passed, and `flutter analyze` reported no issues. The end-to-end test used an Android emulator. Testing a physical phone over the presentation Wi-Fi remains pending.

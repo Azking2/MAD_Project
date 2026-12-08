@@ -119,7 +119,7 @@ class _ListerShellState extends State<ListerShell> {
     if (!_api.isConfigured) {
       setState(
         () => _catalogError =
-            'Configure the DAD API URL and key to load live records.',
+            'Start the connected demo on the cashier PC to pair this app and load buyers and fish.',
       );
       return;
     }
@@ -171,7 +171,11 @@ class _ListerShellState extends State<ListerShell> {
         onRefreshCatalog: _loadCatalogs,
       ),
       RecordsPage(listings: _listings),
-      const AccountPage(),
+      AccountPage(
+          connectionStatus: _catalogError ??
+              (_catalogBusy
+                  ? 'Connecting to the cashier PC…'
+                  : 'Connected to the cashier database')),
     ];
     return Scaffold(
       body: SafeArea(
@@ -223,7 +227,7 @@ class HomePage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
       children: [
-        _TopBar(onSettings: () {}),
+        const _TopBar(),
         const SizedBox(height: 22),
         Container(
           padding: const EdgeInsets.all(20),
@@ -404,7 +408,9 @@ class _NewListingPageState extends State<NewListingPage> {
   Future<void> _reviewAndSave() async {
     if (!_formKey.currentState!.validate()) return;
     if (_buyer == null || _fish == null) {
-      _toast('Choose a buyer before continuing.');
+      _toast(_buyer == null
+          ? 'Choose a buyer before continuing.'
+          : 'Choose a fish item before continuing.');
       return;
     }
     final matches = widget.listings
@@ -524,6 +530,8 @@ class _NewListingPageState extends State<NewListingPage> {
         const SizedBox(height: 15),
         if (widget.catalogError != null)
           _DemoStrip(text: widget.catalogError!)
+        else if (widget.catalogBusy)
+          const _DemoStrip(text: 'Loading buyers and fish from the cashier PC…')
         else
           const _DemoStrip(
             text:
@@ -684,7 +692,7 @@ class _NewListingPageState extends State<NewListingPage> {
                       ),
                       validator: (value) {
                         final n = double.tryParse(value ?? '');
-                        return n == null || n <= 0
+                        return n == null || !n.isFinite || n <= 0
                             ? 'Enter a valid quantity'
                             : null;
                       },
@@ -705,7 +713,11 @@ class _NewListingPageState extends State<NewListingPage> {
                       ),
                       validator: (value) {
                         final n = double.tryParse(value ?? '');
-                        return n == null || n <= 0 ? 'Enter a price' : null;
+                        if (n == null || !n.isFinite || n <= 0)
+                          return 'Enter a price';
+                        return double.parse(n.toStringAsFixed(2)) != n
+                            ? 'Use up to 2 decimal places'
+                            : null;
                       },
                     ),
                   ),
@@ -750,7 +762,10 @@ class _NewListingPageState extends State<NewListingPage> {
               ),
               const SizedBox(height: 23),
               FilledButton.icon(
-                onPressed: _busy ? null : _reviewAndSave,
+                onPressed:
+                    _busy || widget.catalogBusy || widget.catalogError != null
+                        ? null
+                        : _reviewAndSave,
                 icon: _busy
                     ? const SizedBox(
                         width: 18,
@@ -856,7 +871,8 @@ void _showRecord(BuildContext context, Listing listing) {
 }
 
 class AccountPage extends StatelessWidget {
-  const AccountPage({super.key});
+  const AccountPage({super.key, required this.connectionStatus});
+  final String connectionStatus;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -946,10 +962,7 @@ class AccountPage extends StatelessWidget {
             value: 'C# API · SQLite database',
           ),
           const SizedBox(height: 13),
-          const _DemoStrip(
-            text:
-                'Demo mode · configure an authorized API endpoint for live use',
-          ),
+          _DemoStrip(text: connectionStatus),
         ],
       );
 }
@@ -1428,8 +1441,7 @@ Future<void> _requestCorrection(BuildContext context, Listing listing) async {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({this.onSettings});
-  final VoidCallback? onSettings;
+  const _TopBar();
 
   @override
   Widget build(BuildContext context) => Row(
@@ -1469,12 +1481,6 @@ class _TopBar extends StatelessWidget {
             ),
           ),
           const _DemoBadge(),
-          const SizedBox(width: 7),
-          IconButton(
-            onPressed: onSettings,
-            icon: const Icon(Icons.more_horiz_rounded),
-            style: IconButton.styleFrom(backgroundColor: Colors.white),
-          ),
         ],
       );
 }
