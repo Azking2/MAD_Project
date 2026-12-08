@@ -37,7 +37,7 @@ If `LISTLINK_API_BASE_URL` or `LISTLINK_API_KEY` is missing, catalog loading and
 - Captures one wholesale (per tub) or retail (per kg) fish line, selected buyer, price, and seller source.
 - Reviews the details, calculates the line total, and sends a server-confirmed listing to DAD.
 - Shows DAD's receipt number after confirmation; the buyer takes the receipt to the cashier for payment recording in the desktop app.
-- Keeps the current session's confirmed listings in memory for the Records screen. Restarting MAD clears that local view; DAD still retains the transactions.
+- Reloads confirmed mobile receipts for the configured lister from desktop SQLite at startup and when opening Records. Recent duplicate warnings use this history.
 
 ## Current demo constraints
 
@@ -66,10 +66,25 @@ With Dart installed, run `dart --enable-asserts tool/mobile_api_client_smoke.dar
 | The form identifies which buyer or fish selection is missing. Quantity and unit price must be positive and finite, and unit price accepts up to two decimal places. | Listers can correct the specific field before review, and the price they review matches the price sent to the cashier. |
 | Removed the inactive overflow button from the shared header. | It suggested a settings action even though pairing happens through the launcher. |
 
-The companion cashier now refreshes its open window after a successful SQLite save, explains that behavior on its dashboard, and stops the API once on exit so it can restart cleanly. DAD already owned the SQLite database and receipt numbers. MAD continues to show the current session in **Records** while the cashier retains the sale across restarts.
+The companion cashier now refreshes its open window after a successful SQLite save, explains that behavior on its dashboard, and stops the API once on exit so it can restart cleanly. DAD already owned the SQLite database and receipt numbers. The December 9 update below adds server-backed Records and durable retry IDs.
 
 ### End-to-end verification
 
 On December 8, 2026, a lister using the Pixel 5 emulator submitted two tubs of Bangus at ₱125 each for Demo Buyer 1042. MAD displayed receipt `CF-20261208-4BC7D5DA`. The open cashier window automatically showed the same receipt with ₱250.00 awaiting payment. The receipt was still visible after restarting the cashier, and closing the cashier released its process. This sale used a disposable SQLite database. The apps were then launched against the normal cashier database and MAD loaded its buyer and fish catalogs.
 
 All eight desktop tests passed, the Dart API client smoke test passed, and `flutter analyze` reported no issues. The end-to-end test used an Android emulator. Testing a physical phone over the presentation Wi-Fi remains pending.
+
+## December 9, 2026 workflow updates
+
+Android reserves a retry ID in device storage before sending a listing. Re-entering the same sale after a lost confirmation reuses the ID even after restarting the app. Changing the listing details creates a different submission. Invalid or incomplete API responses now show a retryable error. A sale still needs a cashier connection.
+
+Confirmed receipts and duplicates from earlier sessions now use the cashier's history. **Print receipt…** opens the Android system print dialog from the confirmation or from Records. A printer or Save as PDF destination depends on the installed Android print services.
+
+For administrator review, close any running cashier, then run these commands from the MAD folder in PowerShell. Use a separate review key known to the reviewer. The launcher supplies the mobile pairing key independently.
+
+```powershell
+$env:LISTLINK_ADMIN_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Administrator review key' -AsSecureString)).Password
+.\Start-ConnectedDemo.ps1
+```
+
+On Android, open **Records**, select a receipt, and choose **Request a correction**. On Windows, open **Review → Listing corrections**, select the row, enter the review key, and approve or reject it. Reopen **Records** to see an approved change.

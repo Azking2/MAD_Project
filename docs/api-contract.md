@@ -28,3 +28,15 @@ The app sends the selected server buyer and fish IDs, `lister_id`, sale type, qu
 The DAD test catalog is seeded demo data. Byahedor names in the MAD dropdown are demonstration values; confirm actual identifiers with the team and update the selector before using test scenarios that depend on byahedor records. DAD currently accepts a source string but does not perform commission calculations. Listings are one fish line each. Cash or credit payment stays with the cashier desktop workflow. No offline queue is implemented.
 
 The shared demo key is not individual staff authentication, HTTP is not encrypted, and the seed catalog is not production data. The API must stay on a trusted private lab network for this project. Production use requires a secure server/API deployment, TLS, per-user authentication and role checks, and an approved data migration/integration plan.
+
+## Listing history and corrections
+
+`GET /api/v1/mobile/listings?lister=STAFF-L01` returns that lister's confirmed mobile receipts, newest first, including buyer, fish, quantity, unit, price, seller source, and save time. MAD loads them at startup and when opening Records. The existing shared classroom key is required for both history and correction requests.
+
+`POST /api/v1/mobile/corrections` accepts a proposed change to one field on a mobile receipt. Valid fields are `quantity`, `unit_price`, `buyer_id`, and `fish_item_id`. Buyer and fish replacements must be existing catalog IDs. A successful response contains the request ID and `Pending` status.
+
+```json
+{"receipt":"CF-example","lister":"STAFF-L01","field":"quantity","replacement":"3","reason":"Recounted three tubs"}
+```
+
+The cashier's **Review → Listing corrections** window records approval or rejection. SQLite keeps the original and proposed values, reason, lister, reviewer's Windows username, timestamps, and decision. Approval updates the sale and audit record in one transaction. A changed original value or an existing payment prevents approval.

@@ -2,6 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+String requiredText(Map<String, dynamic> json, String field) {
+  final value = json[field];
+  if (value is! String || value.trim().isEmpty) {
+    throw MobileApiException('DAD returned an invalid $field.');
+  }
+  return value;
+}
+
 class ApiBuyer {
   const ApiBuyer({
     required this.id,
@@ -15,8 +23,8 @@ class ApiBuyer {
   final bool creditVerified;
 
   factory ApiBuyer.fromJson(Map<String, dynamic> json) => ApiBuyer(
-        id: json['buyer_id'] as String,
-        name: json['name'] as String,
+        id: requiredText(json, 'buyer_id'),
+        name: requiredText(json, 'name'),
         address: (json['address'] as String?) ?? '',
         creditVerified: json['credit_verified'] == true,
       );
@@ -35,15 +43,19 @@ class ApiFishItem {
   final double pricePerTub;
 
   factory ApiFishItem.fromJson(Map<String, dynamic> json) => ApiFishItem(
-        id: json['fish_item_id'] as String,
-        name: json['name'] as String,
+        id: requiredText(json, 'fish_item_id'),
+        name: requiredText(json, 'name'),
         pricePerKg: (json['price_per_kg'] as num).toDouble(),
         pricePerTub: (json['price_per_tub'] as num).toDouble(),
       );
 }
 
 class SavedListing {
-  const SavedListing({required this.receiptNumber, required this.savedAt});
+  const SavedListing(
+      {required this.receiptNumber,
+      required this.savedAt,
+      required this.replayed});
+  final bool replayed;
   final String receiptNumber;
   final DateTime savedAt;
 }
@@ -75,16 +87,48 @@ class MobileApiClient {
   void close() => _http.close(force: true);
 
   Future<List<ApiBuyer>> loadBuyers() async =>
-      (await _get('/api/v1/mobile/buyers'))
-          .cast<Map<String, dynamic>>()
-          .map(ApiBuyer.fromJson)
-          .toList();
+      _rows('/api/v1/mobile/buyers', ApiBuyer.fromJson);
 
   Future<List<ApiFishItem>> loadFishItems() async =>
-      (await _get('/api/v1/mobile/fish-items'))
-          .cast<Map<String, dynamic>>()
-          .map(ApiFishItem.fromJson)
-          .toList();
+      _rows('/api/v1/mobile/fish-items', ApiFishItem.fromJson);
+
+  Future<
+      List<
+          T>> loadHistory<T>(T Function(Map<String, dynamic>) parse) => _rows(
+      '/api/v1/mobile/listings?lister=${Uri.encodeQueryComponent(listerId)}',
+      parse);
+
+  Future<List<T>> _rows<T>(
+      String path, T Function(Map<String, dynamic>) parse) async {
+    final rows = await _get(path);
+    try {
+      return rows.cast<Map<String, dynamic>>().map(parse).toList();
+    } on TypeError {
+      throw const MobileApiException(
+          'DAD returned an incomplete record. Retry after checking the cashier.');
+    } on ArgumentError {
+      throw const MobileApiException('DAD returned an unknown record type.');
+    } on FormatException {
+      throw const MobileApiException('DAD returned an invalid record.');
+    }
+  }
+
+  Future<void> requestCorrection(
+      String receipt, String field, String replacement, String reason) async {
+    final response = await _request('POST', '/api/v1/mobile/corrections',
+        body: jsonEncode({
+          'receipt': receipt,
+          'lister': listerId,
+          'field': field,
+          'replacement': replacement,
+          'reason': reason,
+        }));
+    final result = _parseObject(response.body);
+    if (result['id'] is! int || result['status'] != 'Pending') {
+      throw const MobileApiException(
+          'DAD did not confirm the correction request.');
+    }
+  }
 
   Future<SavedListing> submit({
     required String clientTransactionId,
@@ -117,9 +161,13 @@ class MobileApiClient {
     if (json['status'] != 'saved' || json['receipt_number'] is! String) {
       throw MobileApiException('DAD returned an unexpected save response.');
     }
+    final savedAt = DateTime.tryParse(requiredText(json, 'saved_at'));
+    if (savedAt == null)
+      throw const MobileApiException('DAD returned an invalid save timestamp.');
     return SavedListing(
-      receiptNumber: json['receipt_number'] as String,
-      savedAt: DateTime.parse(json['saved_at'] as String).toLocal(),
+      replayed: response.statusCode == HttpStatus.ok,
+      receiptNumber: requiredText(json, 'receipt_number'),
+      savedAt: savedAt.toLocal(),
     );
   }
 
@@ -158,13 +206,16 @@ class MobileApiClient {
       final response = await request.close().timeout(
             const Duration(seconds: 20),
           );
-      final text = await response.transform(utf8.decoder).join();
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final message = _errorMessage(text) ??
             'DAD API returned HTTP ${response.statusCode}.';
         throw MobileApiException(message);
       }
-      return HttpClientResponseBody(text);
+      return HttpClientResponseBody(text, response.statusCode);
     } on MobileApiException {
       rethrow;
     } on TimeoutException {
@@ -209,7 +260,8 @@ class MobileApiClient {
 }
 
 class HttpClientResponseBody {
-  const HttpClientResponseBody(this.body);
+  const HttpClientResponseBody(this.body, this.statusCode);
+  final int statusCode;
   final String body;
 }
 

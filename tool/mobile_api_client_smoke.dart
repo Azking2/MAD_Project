@@ -5,6 +5,8 @@ import '../lib/api/mobile_api_client.dart';
 
 Future<void> main() async {
   final requests = <HttpRequest>[];
+  var malformed = false;
+  var replay = false;
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final serving = server.listen((request) async {
     requests.add(request);
@@ -13,7 +15,12 @@ Future<void> main() async {
       await request.response.close();
       return;
     }
-    if (request.uri.path == '/api/v1/mobile/buyers') {
+    if (malformed) {
+      await request.drain();
+      request.response.write(request.method == 'GET'
+          ? '[{"name":"No ID"}]'
+          : '{"status":"saved","receipt_number":"TEST"}');
+    } else if (request.uri.path == '/api/v1/mobile/buyers') {
       request.response.headers.contentType = ContentType.json;
       request.response.write(jsonEncode([
         {
@@ -45,7 +52,8 @@ Future<void> main() async {
         request.response.statusCode = HttpStatus.badRequest;
         request.response.write('Invalid payload');
       } else {
-        request.response.statusCode = HttpStatus.created;
+        request.response.statusCode =
+            replay ? HttpStatus.ok : HttpStatus.created;
         request.response.headers.contentType = ContentType.json;
         request.response.write(jsonEncode({
           'receipt_number': 'CF-TEST-0001',
@@ -53,6 +61,10 @@ Future<void> main() async {
           'status': 'saved',
         }));
       }
+    } else if (request.uri.path == '/api/v1/mobile/listings' &&
+        request.uri.queryParameters['lister'] == 'STAFF-L01') {
+      request.response
+          .write('[{"receipt_number":"CF-TEST-0001","quantity":3}]');
     } else {
       request.response.statusCode = HttpStatus.notFound;
     }
@@ -70,20 +82,52 @@ Future<void> main() async {
     if (buyers.single.id != 'BUY-1042' || fish.single.id != 'FISH-012') {
       throw StateError('Catalog IDs were not parsed.');
     }
-    final saved = await client.submit(
-      clientTransactionId: 'ad393895-28e1-456c-88c6-a59657a2a606',
-      buyerId: buyers.single.id,
-      saleType: 'wholesale',
-      fishItemId: fish.single.id,
-      quantity: 2,
-      unitPrice: 1850,
-      sellerSource: 'terminal',
-    );
-    if (saved.receiptNumber != 'CF-TEST-0001' || saved.savedAt.year != 2026) {
+    Future<SavedListing> submit() => client.submit(
+          clientTransactionId: 'ad393895-28e1-456c-88c6-a59657a2a606',
+          buyerId: buyers.single.id,
+          saleType: 'wholesale',
+          fishItemId: fish.single.id,
+          quantity: 2,
+          unitPrice: 1850,
+          sellerSource: 'terminal',
+        );
+    final saved = await submit();
+    if (saved.replayed ||
+        saved.receiptNumber != 'CF-TEST-0001' ||
+        saved.savedAt.year != 2026) {
       throw StateError('Server confirmation was not parsed.');
     }
     if (requests.length != 3)
       throw StateError('Expected two catalog calls and one POST.');
+    replay = true;
+    final retry = await submit();
+    final history = await client.loadHistory((row) => row);
+    if (!retry.replayed ||
+        retry.receiptNumber != saved.receiptNumber ||
+        history.single['receipt_number'] != retry.receiptNumber ||
+        history.single['quantity'] != 3) {
+      throw StateError(
+          'Retry did not resolve to the corrected cashier receipt.');
+    }
+    malformed = true;
+    for (final operation in <Future<dynamic> Function()>[
+      client.loadBuyers,
+      () => client.submit(
+          clientTransactionId: 'test',
+          buyerId: 'test',
+          saleType: 'retail',
+          fishItemId: 'test',
+          quantity: 1,
+          unitPrice: 1,
+          sellerSource: 'terminal'),
+    ]) {
+      try {
+        await operation();
+        throw StateError('Accepted incomplete server response');
+      } on MobileApiException {
+        /* The UI can display the failure and re-enable retry. */
+      }
+    }
     client.close();
     stdout.writeln(
         'MAD API client smoke test passed (catalog IDs, auth header, wholesale units, confirmed receipt).');
