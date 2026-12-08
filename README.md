@@ -1,37 +1,43 @@
-# MAD_Project
+# MAD Project — Landing Ledger
 
-## Landing Ledger — lister mobile prototype
+Flutter/Dart Android app for the City Fish Landing Terminal lister workflow. The app is wired to the development API in the companion [DAD_Project](https://github.com/Azking2/DAD_Project) repo. New listings use buyer/fish records returned by DAD and are written by DAD into the same SQLite database the desktop application opens.
 
-An Android-first Flutter/Dart prototype for recording City Fish Landing Terminal sales. It follows the capstone proposal's lister workflow and includes realistic demo buyers and sample transactions so the screens can be explored without access to the terminal database.
+## Run the connected demo
 
-## Run the prototype
+1. Start DAD on the Windows PC with the mobile API enabled. Configure `LISTLINK_ENABLE_MOBILE_API=true`, `LISTLINK_MOBILE_API_KEY` (a shared classroom demo key), and `LISTLINK_API_URL=http://0.0.0.0:5097`. The API and desktop must use the same DAD database path.
+2. Find the PC's private LAN IPv4 address with `ipconfig`. Connect the Android phone and PC to the same trusted Wi-Fi. Allow TCP 5097 through Windows Firewall for the Private network.
+3. From this folder, run:
 
-1. Install Flutter and Android Studio, then connect an Android phone with USB debugging or start an emulator.
-2. From this folder, run `flutter pub get`.
-3. Run `flutter run`.
+   ```powershell
+   flutter pub get
+   flutter run --dart-define=LISTLINK_API_BASE_URL=http://192.168.1.20:5097 --dart-define=LISTLINK_API_KEY=your-demo-key --dart-define=LISTLINK_LISTER_ID=STAFF-L01
+   ```
 
-This source uses Flutter SDK widgets only. The app intentionally opens in **demo mode**. Its sample records stay in memory and are not sent to the terminal or any external service.
+   Replace the example IP with the PC's actual LAN IP and use the exact same key as DAD. Do not use `localhost` on a physical phone. See [docs/api-contract.md](docs/api-contract.md) for configuration and the security boundary.
 
-## Included flow
+If `LISTLINK_API_BASE_URL` or `LISTLINK_API_KEY` is missing, catalog loading and listing submission stay disabled and the app shows a connection error. The app never makes up a receipt: it displays a saved receipt only after a successful server response. A retry with identical details reuses its UUID idempotency key.
 
-- Create wholesale listings measured and priced per tub, or retail listings measured and priced per kilo.
-- Search the buyer master by name or buyer ID, then confirm the selected identity before saving.
-- Record terminal stock or a named byahedor as the seller source.
-- Calculate the line amount and show a possible duplicate warning for a recent match.
-- Review the listing, simulate an HTTPS/JSON server confirmation, and create a receipt view.
-- Give the buyer a receipt to take to the cashier. Payment collection and cash/credit recording remain outside the lister app, as described in the detailed capstone workflow.
-- Search recent records and view them read-only. Listers can submit a correction request; only an administrator should approve and audit changes.
-- Show that internet is required. There is no offline queue, and the prototype labels simulated saves so no one mistakes them for real database writes.
+## What the app does
 
-## Known integration decisions
+- Loads buyer IDs/names and fish IDs/names/prices from the DAD database.
+- Captures one wholesale (per tub) or retail (per kg) fish line, selected buyer, price, and seller source.
+- Reviews the details, calculates the line total, and sends a server-confirmed listing to DAD.
+- Shows DAD's receipt number after confirmation; the buyer takes the receipt to the cashier for payment recording in the desktop app.
+- Keeps the current session's confirmed listings in memory for the Records screen. Restarting MAD clears that local view; DAD still retains the transactions.
 
-- **Live API and database:** not connected. The capstone names a PHP HTTPS/JSON test service and PostgreSQL for testing, but the existing desktop database and API contract must be confirmed by an authorized administrator. See [docs/api-contract.md](docs/api-contract.md).
-- **Receipt printing:** the prototype provides a print-ready receipt view. The printer model, Android print path, and any required pairing need to be confirmed before adding device printing.
-- **Payment role:** the detailed capstone process says the cashier records cash or credit in the desktop system. A proposal slide mentions workers and cashiers and a possible workflow adjustment. Confirm this role boundary with terminal staff before deployment.
-- **Buyer / fish master data:** sample names and items are fictional and must be replaced with authorized test data before evaluation.
-- **Receipt line items:** the current prototype captures one fish item per listing/receipt. Confirm whether one buyer purchase should contain multiple fish lines; if so, add multi-line receipts before the controlled scenarios that use them.
-- **Byahedor commission:** the seller source is captured; commission calculation is intentionally not performed in the lister prototype because the confirmed transaction rules do not define how it should be rounded or reported.
+## Current demo constraints
 
-## Suggested evaluation scenarios
+- DAD supplies seed/demo data, not the terminal's live buyers or production records.
+- DAD's shared API key and HTTP are classroom demo controls only. The Android manifest permits cleartext HTTP for the trusted local-network test. Do not expose this API publicly or use real customer data.
+- The configured `STAFF-L01` is the DAD demo lister. Byahedor dropdown names are placeholders and must be confirmed before relying on them in evaluation.
+- One fish item per listing, no offline queue, no payment entry from the lister, and no commission calculation.
+- For a production deployment, replace the demo key/HTTP with individual sign-in, role enforcement, TLS, and an approved server/database integration.
 
-Use anonymized, administrator-verified cases for wholesale cash, wholesale credit, retail cash, retail credit, repeated submissions, and an interrupted connection. Add a multiple-line receipt case after the terminal confirms that such a receipt matches its process. Compare first-pass field accuracy, wrong-buyer assignment, incomplete tasks, and end-to-end time with the existing paper-plus-desktop process. Do not count demo-mode records as live integration evidence.
+## Related repositories
+
+- MAD Flutter app: <https://github.com/Azking2/MAD_Project>
+- DAD desktop app and API: <https://github.com/Azking2/DAD_Project>
+
+## Verify the client request mapping
+
+With Dart installed, run `dart --enable-asserts tool/mobile_api_client_smoke.dart`. This starts a local test endpoint and checks catalog parsing, API-key header use, the wholesale `tub` unit, request IDs, and parsing the server-issued receipt. The DAD repository's `dotnet test` suite also verifies an API listing is persisted into SQLite and read by a new desktop database context.

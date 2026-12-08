@@ -21,9 +21,9 @@ The Canva proposal describes Android with Flutter/Dart, Visual Studio Code, an H
 - A review step recalculates the amount and warns about a recent same-buyer/fish/type match before submission.
 - Receipt details are shown for the buyer to take to the cashier. Payment collection and payment recording stay out of this lister prototype.
 - Saved listings are read-only. A lister may submit a correction request, while approval/audit is reserved for an administrator workflow.
-- All sample records and save confirmations are simulated. No real buyer data, production database, or terminal API is used.
+- For the DAD classroom integration, the mobile app loads fictional seeded buyers/fish from the companion DAD demo database and posts to its development API. The app shows confirmed saves only after DAD returns the saved record. This does not connect to real buyer data or the terminal production database.
 - The first prototype supports one fish item per listing/receipt. Confirm whether terminal receipts need multiple item lines before controlled evaluation.
-- Printer and live server connections remain integration tasks. Their device, schema, endpoint, authentication, and permissions require authorized confirmation.
+- Printer integration remains an open task. The DAD demo API connection is implemented, but its shared-key/plain-HTTP setup and demo IDs are classroom-only; production endpoint, authentication, and permissions require authorized confirmation.
 
 ## Scope exclusions kept out of the lister app
 

@@ -1,4 +1,9 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+
+import 'dart:math';
+
+import 'api/mobile_api_client.dart';
 
 void main() => runApp(const FishLandingApp());
 
@@ -88,23 +93,6 @@ class Listing {
   double get amount => quantity * unitPrice;
 }
 
-const buyers = <Buyer>[
-  Buyer('BUY-1042', 'Marites Alonzo', 'Valencia City', creditVerified: true),
-  Buyer('BUY-1088', 'Ramon Dela Cruz', 'Bagontaas', creditVerified: true),
-  Buyer('BUY-1136', 'Liza Mae Trading', 'Malaybalay City'),
-  Buyer('BUY-1210', 'Nestor Villanueva', 'Valencia City', creditVerified: true),
-  Buyer('BUY-1274', 'Santos Market Stall', 'Bagontaas'),
-];
-
-const fishItems = <String>[
-  'Galunggong',
-  'Tilapia',
-  'Bangus',
-  'Tamban',
-  'Yellowfin tuna',
-  'Squid',
-];
-
 class ListerShell extends StatefulWidget {
   const ListerShell({super.key});
 
@@ -113,31 +101,51 @@ class ListerShell extends StatefulWidget {
 }
 
 class _ListerShellState extends State<ListerShell> {
+  final MobileApiClient _api = MobileApiClient();
+  List<ApiBuyer> _buyers = const [];
+  List<ApiFishItem> _fishItems = const [];
+  bool _catalogBusy = false;
+  String? _catalogError;
   int _tab = 0;
-  final List<Listing> _listings = [
-    Listing(
-      receiptNo: 'CF-1201-084',
-      buyer: buyers[0],
-      type: SaleType.wholesale,
-      fish: 'Galunggong',
-      quantity: 3,
-      unit: 'tubs',
-      unitPrice: 1850,
-      seller: 'Terminal stock',
-      createdAt: DateTime.now().subtract(const Duration(minutes: 18)),
-    ),
-    Listing(
-      receiptNo: 'CF-1201-083',
-      buyer: buyers[2],
-      type: SaleType.retail,
-      fish: 'Tilapia',
-      quantity: 12.5,
-      unit: 'kg',
-      unitPrice: 145,
-      seller: 'Terminal stock',
-      createdAt: DateTime.now().subtract(const Duration(minutes: 31)),
-    ),
-  ];
+  final List<Listing> _listings = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCatalogs();
+  }
+
+  Future<void> _loadCatalogs() async {
+    if (!_api.isConfigured) {
+      setState(
+        () => _catalogError =
+            'Configure the DAD API URL and key to load live records.',
+      );
+      return;
+    }
+    setState(() {
+      _catalogBusy = true;
+      _catalogError = null;
+    });
+    try {
+      final data = await Future.wait([_api.loadBuyers(), _api.loadFishItems()]);
+      if (!mounted) return;
+      setState(() {
+        _buyers = data[0] as List<ApiBuyer>;
+        _fishItems = data[1] as List<ApiFishItem>;
+        _catalogBusy = false;
+        _catalogError = _buyers.isEmpty || _fishItems.isEmpty
+            ? 'DAD returned an empty buyer or fish catalog.'
+            : null;
+      });
+    } on MobileApiException catch (error) {
+      if (mounted)
+        setState(() {
+          _catalogBusy = false;
+          _catalogError = error.message;
+        });
+    }
+  }
 
   void _addListing(Listing listing) {
     setState(() => _listings.insert(0, listing));
@@ -147,8 +155,21 @@ class _ListerShellState extends State<ListerShell> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      HomePage(listings: _listings, onNew: () => setState(() => _tab = 1)),
-      NewListingPage(listings: _listings, onSaved: _addListing),
+      HomePage(
+        listings: _listings,
+        onNew: () => setState(() => _tab = 1),
+        connected: _catalogError == null && !_catalogBusy,
+      ),
+      NewListingPage(
+        listings: _listings,
+        onSaved: _addListing,
+        api: _api,
+        buyers: _buyers,
+        fishItems: _fishItems,
+        catalogError: _catalogError,
+        catalogBusy: _catalogBusy,
+        onRefreshCatalog: _loadCatalogs,
+      ),
       RecordsPage(listings: _listings),
       const AccountPage(),
     ];
@@ -185,15 +206,20 @@ class _ListerShellState extends State<ListerShell> {
 }
 
 class HomePage extends StatelessWidget {
-  const HomePage({super.key, required this.listings, required this.onNew});
+  const HomePage({
+    super.key,
+    required this.listings,
+    required this.onNew,
+    required this.connected,
+  });
   final List<Listing> listings;
   final VoidCallback onNew;
+  final bool connected;
 
   @override
   Widget build(BuildContext context) {
-    final todayCount = listings
-        .where((l) => _sameDay(l.createdAt, DateTime.now()))
-        .length;
+    final todayCount =
+        listings.where((l) => _sameDay(l.createdAt, DateTime.now())).length;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
       children: [
@@ -285,14 +311,14 @@ class HomePage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
-        const _ConnectionNote(),
+        _ConnectionNote(connected: connected),
         const SizedBox(height: 24),
         Row(
           children: [
             const Expanded(
               child: _SectionTitle(
                 title: 'Recent listings',
-                subtitle: 'Saved to this demo device',
+                subtitle: 'Confirmed by the DAD desktop database',
               ),
             ),
             TextButton(onPressed: onNew, child: const Text('New sale')),
@@ -317,9 +343,21 @@ class NewListingPage extends StatefulWidget {
     super.key,
     required this.listings,
     required this.onSaved,
+    required this.api,
+    required this.buyers,
+    required this.fishItems,
+    required this.catalogError,
+    required this.catalogBusy,
+    required this.onRefreshCatalog,
   });
   final List<Listing> listings;
   final ValueChanged<Listing> onSaved;
+  final MobileApiClient api;
+  final List<ApiBuyer> buyers;
+  final List<ApiFishItem> fishItems;
+  final String? catalogError;
+  final bool catalogBusy;
+  final VoidCallback onRefreshCatalog;
 
   @override
   State<NewListingPage> createState() => _NewListingPageState();
@@ -329,11 +367,13 @@ class _NewListingPageState extends State<NewListingPage> {
   final _formKey = GlobalKey<FormState>();
   final _quantityController = TextEditingController();
   final _priceController = TextEditingController();
-  Buyer? _buyer;
+  ApiBuyer? _buyer;
+  ApiFishItem? _fish;
   SaleType _type = SaleType.wholesale;
-  String _fish = fishItems.first;
   String _seller = 'Terminal stock';
   bool _busy = false;
+  String? _pendingPayloadKey;
+  String? _pendingIdempotencyKey;
 
   @override
   void dispose() {
@@ -345,24 +385,25 @@ class _NewListingPageState extends State<NewListingPage> {
   double get _quantity => double.tryParse(_quantityController.text) ?? 0;
   double get _price => double.tryParse(_priceController.text) ?? 0;
   double get _amount => _quantity * _price;
-  String get _unit => _type == SaleType.wholesale ? 'tubs' : 'kg';
+  String get _unit => _type == SaleType.wholesale ? 'tub' : 'kg';
 
   Future<void> _chooseBuyer() async {
-    final selected = await showModalBottomSheet<Buyer>(
+    final selected = await showModalBottomSheet<ApiBuyer>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      builder: (context) => _BuyerPicker(selected: _buyer),
+      builder: (context) =>
+          _BuyerPicker(selected: _buyer, buyers: widget.buyers),
     );
     if (selected != null) setState(() => _buyer = selected);
   }
 
   Future<void> _reviewAndSave() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_buyer == null) {
+    if (_buyer == null || _fish == null) {
       _toast('Choose a buyer before continuing.');
       return;
     }
@@ -370,7 +411,7 @@ class _NewListingPageState extends State<NewListingPage> {
         .where(
           (item) =>
               item.buyer.id == _buyer!.id &&
-              item.fish == _fish &&
+              item.fish == _fish!.name &&
               item.type == _type &&
               DateTime.now().difference(item.createdAt).inMinutes < 15,
         )
@@ -383,8 +424,13 @@ class _NewListingPageState extends State<NewListingPage> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (context) => _ReviewSheet(
-        buyer: _buyer!,
-        fish: _fish,
+        buyer: Buyer(
+          _buyer!.id,
+          _buyer!.name,
+          _buyer!.address,
+          creditVerified: _buyer!.creditVerified,
+        ),
+        fish: _fish!.name,
         type: _type,
         quantity: _quantity,
         unit: _unit,
@@ -395,26 +441,57 @@ class _NewListingPageState extends State<NewListingPage> {
       ),
     );
     if (proceed != true || !mounted) return;
+    final source = _seller == 'Terminal stock' ? 'terminal' : 'byahedor';
+    final byahedorId =
+        source == 'byahedor' ? _seller.replaceFirst('Byahedor — ', '') : null;
+    final payloadKey =
+        '${_buyer!.id}|${_type.name}|${_fish!.id}|$_quantity|$_price|$source|$byahedorId';
+    if (_pendingPayloadKey != payloadKey) {
+      _pendingPayloadKey = payloadKey;
+      _pendingIdempotencyKey = _newUuid();
+    }
     setState(() => _busy = true);
-    // Demo mode stands in for a server-confirmed HTTPS/JSON response.
-    await Future<void>.delayed(const Duration(milliseconds: 650));
-    if (!mounted) return;
-    final now = DateTime.now();
-    final listing = Listing(
-      receiptNo:
-          'CF-${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${(100 + widget.listings.length + 1)}',
-      buyer: _buyer!,
-      type: _type,
-      fish: _fish,
-      quantity: _quantity,
-      unit: _unit,
-      unitPrice: _price,
-      seller: _seller,
-      createdAt: now,
-    );
-    widget.onSaved(listing);
-    setState(() => _busy = false);
-    _showReceipt(listing);
+    try {
+      final saved = await widget.api.submit(
+        clientTransactionId: _pendingIdempotencyKey!,
+        buyerId: _buyer!.id,
+        saleType: _type.name,
+        fishItemId: _fish!.id,
+        quantity: _quantity,
+        unitPrice: _price,
+        sellerSource: source,
+        byahedorId: byahedorId,
+      );
+      if (!mounted) return;
+      final listing = Listing(
+        receiptNo: saved.receiptNumber,
+        buyer: Buyer(
+          _buyer!.id,
+          _buyer!.name,
+          _buyer!.address,
+          creditVerified: _buyer!.creditVerified,
+        ),
+        type: _type,
+        fish: _fish!.name,
+        quantity: _quantity,
+        unit: _unit,
+        unitPrice: _price,
+        seller: _seller,
+        createdAt: saved.savedAt,
+        demo: false,
+      );
+      widget.onSaved(listing);
+      _pendingPayloadKey = null;
+      _pendingIdempotencyKey = null;
+      setState(() => _busy = false);
+      _showReceipt(listing);
+    } on MobileApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _toast(
+        'Not confirmed by DAD. Your listing was not marked saved. ${error.message}',
+      );
+    }
   }
 
   void _showReceipt(Listing listing) {
@@ -430,8 +507,8 @@ class _NewListingPageState extends State<NewListingPage> {
   }
 
   void _toast(String message) => ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-  );
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -445,7 +522,22 @@ class _NewListingPageState extends State<NewListingPage> {
           subtitle: 'Capture the sale while it is fresh.',
         ),
         const SizedBox(height: 15),
-        const _DemoStrip(text: 'Demo mode · no live database connected'),
+        if (widget.catalogError != null)
+          _DemoStrip(text: widget.catalogError!)
+        else
+          const _DemoStrip(
+            text:
+                'Connected to the DAD demo database · server confirms each save',
+          ),
+        if (widget.catalogError != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: widget.catalogBusy ? null : widget.onRefreshCatalog,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry connection'),
+            ),
+          ),
         const SizedBox(height: 20),
         Form(
           key: _formKey,
@@ -462,7 +554,7 @@ class _NewListingPageState extends State<NewListingPage> {
               const _FieldLabel('BUYER'),
               const SizedBox(height: 8),
               InkWell(
-                onTap: _chooseBuyer,
+                onTap: widget.buyers.isEmpty ? null : _chooseBuyer,
                 borderRadius: BorderRadius.circular(15),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -511,7 +603,7 @@ class _NewListingPageState extends State<NewListingPage> {
                             Text(
                               _buyer == null
                                   ? 'Search by name or buyer ID'
-                                  : '${_buyer!.id}  ·  ${_buyer!.area}',
+                                  : '${_buyer!.id}${_buyer!.address.isEmpty ? '' : '  ·  ${_buyer!.address}'}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: Color(0xFF71817C),
@@ -556,19 +648,21 @@ class _NewListingPageState extends State<NewListingPage> {
               const SizedBox(height: 20),
               const _FieldLabel('FISH ITEM'),
               const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                value: _fish,
+              DropdownButtonFormField<ApiFishItem>(
+                initialValue: _fish,
+                key: ValueKey(
+                  widget.fishItems.map((item) => item.id).join(','),
+                ),
                 decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.set_meal_outlined),
                 ),
-                items: fishItems
+                items: widget.fishItems
                     .map(
                       (fish) =>
-                          DropdownMenuItem(value: fish, child: Text(fish)),
+                          DropdownMenuItem(value: fish, child: Text(fish.name)),
                     )
                     .toList(),
-                onChanged: (value) =>
-                    setState(() => _fish = value ?? fishItems.first),
+                onChanged: (value) => setState(() => _fish = value),
               ),
               const SizedBox(height: 20),
               const _FieldLabel('QUANTITY AND PRICE'),
@@ -623,7 +717,7 @@ class _NewListingPageState extends State<NewListingPage> {
               const _FieldLabel('SELLER SOURCE'),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
-                value: _seller,
+                initialValue: _seller,
                 decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.storefront_outlined),
                 ),
@@ -651,7 +745,8 @@ class _NewListingPageState extends State<NewListingPage> {
               const SizedBox(height: 12),
               const _InfoCard(
                 icon: Icons.info_outline_rounded,
-                text: 'Payment is handled by the cashier. The buyer takes this receipt to the cashier for cash or credit recording.',
+                text:
+                    'Payment is handled by the cashier. The buyer takes this receipt to the cashier for cash or credit recording.',
               ),
               const SizedBox(height: 23),
               FilledButton.icon(
@@ -765,99 +860,104 @@ class AccountPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
-    children: [
-      _TopBar(),
-      const SizedBox(height: 25),
-      const _SectionTitle(
-        title: 'Lister account',
-        subtitle: 'Access for authorized terminal staff.',
-      ),
-      const SizedBox(height: 18),
-      Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                color: const Color(0xFFDCEFEB),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: const Icon(Icons.person_rounded, size: 28, color: sea),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
+        children: [
+          _TopBar(),
+          const SizedBox(height: 25),
+          const _SectionTitle(
+            title: 'Lister account',
+            subtitle: 'Access for authorized terminal staff.',
+          ),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
             ),
-            const SizedBox(width: 14),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Jay Lister',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: ink,
-                    ),
+            child: Row(
+              children: [
+                Container(
+                  width: 54,
+                  height: 54,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDCEFEB),
+                    borderRadius: BorderRadius.circular(18),
                   ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Lister · Bagontaas terminal',
-                    style: TextStyle(color: Color(0xFF71817C), fontSize: 13),
+                  child: const Icon(Icons.person_rounded, size: 28, color: sea),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Jay Lister',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: ink,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'Lister · Bagontaas terminal',
+                        style:
+                            TextStyle(color: Color(0xFF71817C), fontSize: 13),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                const Icon(Icons.verified_user_outlined, color: sea),
+              ],
             ),
-            const Icon(Icons.verified_user_outlined, color: sea),
-          ],
-        ),
-      ),
-      const SizedBox(height: 15),
-      const _InfoCard(
-        icon: Icons.cloud_done_outlined,
-        text: 'Listings need an internet connection. Offline entry is disabled to prevent unconfirmed sales from appearing saved.',
-      ),
-      const SizedBox(height: 12),
-      const _InfoCard(
-        icon: Icons.lock_outline_rounded,
-        text: 'A saved listing is read-only for listers. Submit a correction request; an administrator reviews and audits approved changes.',
-      ),
-      const SizedBox(height: 20),
-      const _SectionTitle(
-        title: 'Integration status',
-        subtitle: 'Current build setup',
-      ),
-      const SizedBox(height: 11),
-      _SettingRow(
-        icon: Icons.phone_android_rounded,
-        title: 'Android app',
-        value: 'Flutter · Dart',
-      ),
-      _SettingRow(
-        icon: Icons.api_rounded,
-        title: 'Transport',
-        value: 'HTTPS · JSON API',
-      ),
-      _SettingRow(
-        icon: Icons.storage_rounded,
-        title: 'Test backend',
-        value: 'PHP service · PostgreSQL',
-      ),
-      const SizedBox(height: 13),
-      const _DemoStrip(
-        text: 'Demo mode · configure an authorized API endpoint for live use',
-      ),
-    ],
-  );
+          ),
+          const SizedBox(height: 15),
+          const _InfoCard(
+            icon: Icons.cloud_done_outlined,
+            text:
+                'Listings need an internet connection. Offline entry is disabled to prevent unconfirmed sales from appearing saved.',
+          ),
+          const SizedBox(height: 12),
+          const _InfoCard(
+            icon: Icons.lock_outline_rounded,
+            text:
+                'A saved listing is read-only for listers. Submit a correction request; an administrator reviews and audits approved changes.',
+          ),
+          const SizedBox(height: 20),
+          const _SectionTitle(
+            title: 'Integration status',
+            subtitle: 'Current build setup',
+          ),
+          const SizedBox(height: 11),
+          _SettingRow(
+            icon: Icons.phone_android_rounded,
+            title: 'Android app',
+            value: 'Flutter · Dart',
+          ),
+          _SettingRow(
+            icon: Icons.api_rounded,
+            title: 'Transport',
+            value: 'HTTP · JSON · local demo',
+          ),
+          _SettingRow(
+            icon: Icons.storage_rounded,
+            title: 'Test backend',
+            value: 'C# API · SQLite database',
+          ),
+          const SizedBox(height: 13),
+          const _DemoStrip(
+            text:
+                'Demo mode · configure an authorized API endpoint for live use',
+          ),
+        ],
+      );
 }
 
 class _BuyerPicker extends StatefulWidget {
-  const _BuyerPicker({required this.selected});
-  final Buyer? selected;
+  const _BuyerPicker({required this.selected, required this.buyers});
+  final ApiBuyer? selected;
+  final List<ApiBuyer> buyers;
 
   @override
   State<_BuyerPicker> createState() => _BuyerPickerState();
@@ -868,7 +968,7 @@ class _BuyerPickerState extends State<_BuyerPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = buyers
+    final filtered = widget.buyers
         .where(
           (buyer) =>
               buyer.name.toLowerCase().contains(query.toLowerCase()) ||
@@ -944,7 +1044,9 @@ class _BuyerPickerState extends State<_BuyerPicker> {
                       buyer.name,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    subtitle: Text('${buyer.id} · ${buyer.area}'),
+                    subtitle: Text(
+                      '${buyer.id}${buyer.address.isEmpty ? '' : ' · ${buyer.address}'}',
+                    ),
                     trailing: buyer.creditVerified
                         ? const Icon(
                             Icons.verified_rounded,
@@ -988,91 +1090,93 @@ class _ReviewSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFFD4DEDA),
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-          ),
-          const SizedBox(height: 19),
-          const Text(
-            'Review before saving',
-            style: TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.w700,
-              color: ink,
-            ),
-          ),
-          const SizedBox(height: 5),
-          const Text(
-            'Check the buyer and quantity carefully.',
-            style: TextStyle(fontSize: 13, color: Color(0xFF71817C)),
-          ),
-          const SizedBox(height: 16),
-          if (possibleDuplicate) ...[
-            const _WarningCard(
-              text: 'Possible duplicate: a recent listing matches this buyer, sale type, and fish. Review the Records tab before continuing.',
-            ),
-            const SizedBox(height: 12),
-          ],
-          Container(
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF4F8F6),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              children: [
-                _ReviewRow('Buyer', buyer.name),
-                _ReviewRow('Buyer ID', buyer.id),
-                _ReviewRow(
-                  'Sale',
-                  type == SaleType.wholesale ? 'Wholesale' : 'Retail',
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD4DEDA),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                 ),
-                _ReviewRow('Fish', fish),
-                _ReviewRow('Quantity', '${_number(quantity)} $unit'),
-                _ReviewRow('Price per $unit', _peso(unitPrice)),
-                _ReviewRow('Seller source', seller),
-                const Divider(height: 18),
-                _ReviewRow('TOTAL', _peso(amount), strong: true),
-              ],
-            ),
-          ),
-          const SizedBox(height: 13),
-          const _InfoCard(
-            icon: Icons.lock_outline_rounded,
-            text: 'After saving, this listing cannot be edited by a lister. Use a correction request if needed.',
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(context, true),
-            icon: const Icon(Icons.cloud_upload_outlined),
-            label: const Text('Submit listing'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(54),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
               ),
-            ),
+              const SizedBox(height: 19),
+              const Text(
+                'Review before saving',
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                ),
+              ),
+              const SizedBox(height: 5),
+              const Text(
+                'Check the buyer and quantity carefully.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF71817C)),
+              ),
+              const SizedBox(height: 16),
+              if (possibleDuplicate) ...[
+                const _WarningCard(
+                  text:
+                      'Possible duplicate: a recent listing matches this buyer, sale type, and fish. Review the Records tab before continuing.',
+                ),
+                const SizedBox(height: 12),
+              ],
+              Container(
+                padding: const EdgeInsets.all(15),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF4F8F6),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  children: [
+                    _ReviewRow('Buyer', buyer.name),
+                    _ReviewRow('Buyer ID', buyer.id),
+                    _ReviewRow(
+                      'Sale',
+                      type == SaleType.wholesale ? 'Wholesale' : 'Retail',
+                    ),
+                    _ReviewRow('Fish', fish),
+                    _ReviewRow('Quantity', '${_number(quantity)} $unit'),
+                    _ReviewRow('Price per $unit', _peso(unitPrice)),
+                    _ReviewRow('Seller source', seller),
+                    const Divider(height: 18),
+                    _ReviewRow('TOTAL', _peso(amount), strong: true),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 13),
+              const _InfoCard(
+                icon: Icons.lock_outline_rounded,
+                text:
+                    'After saving, this listing cannot be edited by a lister. Use a correction request if needed.',
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(context, true),
+                icon: const Icon(Icons.cloud_upload_outlined),
+                label: const Text('Submit listing'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(54),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Center(child: Text('Go back and change details')),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Center(child: Text('Go back and change details')),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }
 
 class _ReceiptSheet extends StatelessWidget {
@@ -1081,126 +1185,132 @@ class _ReceiptSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFFD4DEDA),
-                borderRadius: BorderRadius.circular(4),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD4DEDA),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 17),
-          Container(
-            width: 54,
-            height: 54,
-            decoration: const BoxDecoration(
-              color: Color(0xFFDDF1E9),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.check_rounded, color: sea, size: 31),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Listing saved',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              color: ink,
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Demo record · server confirmation simulated',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Color(0xFF71817C), fontSize: 12),
-          ),
-          const SizedBox(height: 18),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFAFCFB),
-              border: Border.all(color: const Color(0xFFE3EBE8)),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Center(
-                  child: Text(
-                    'CITY FISH LANDING TERMINAL',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12,
-                      letterSpacing: 1,
-                      color: ink,
-                    ),
-                  ),
+              const SizedBox(height: 17),
+              Container(
+                width: 54,
+                height: 54,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFDDF1E9),
+                  shape: BoxShape.circle,
                 ),
-                const Center(
-                  child: Text(
-                    'Bagontaas · Valencia City',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF71817C)),
-                  ),
-                ),
-                const Divider(height: 25),
-                _ReviewRow('Receipt no.', listing.receiptNo),
-                _ReviewRow('Buyer', listing.buyer.name),
-                _ReviewRow(
-                  'Sale type',
-                  listing.type == SaleType.wholesale ? 'Wholesale' : 'Retail',
-                ),
-                _ReviewRow('Item', listing.fish),
-                _ReviewRow(
-                  'Quantity',
-                  '${_number(listing.quantity)} ${listing.unit}',
-                ),
-                _ReviewRow('Price / ${listing.unit}', _peso(listing.unitPrice)),
-                _ReviewRow('Seller', listing.seller),
-                const Divider(height: 19),
-                _ReviewRow('AMOUNT DUE', _peso(listing.amount), strong: true),
-                const SizedBox(height: 12),
-                const Center(
-                  child: Text(
-                    'Take this receipt to the cashier.\nCash or credit payment is recorded separately.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF64736E),
-                      height: 1.45,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          const _InfoCard(
-            icon: Icons.print_outlined,
-            text: 'Receipt layout is ready for printer integration. Printer model and connection method still need confirmation.',
-          ),
-          const SizedBox(height: 13),
-          FilledButton(
-            onPressed: () => Navigator.pop(context),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
+                child: const Icon(Icons.check_rounded, color: sea, size: 31),
               ),
-            ),
-            child: const Text('Done'),
+              const SizedBox(height: 12),
+              const Text(
+                'Listing saved',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Confirmed by the DAD desktop database',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF71817C), fontSize: 12),
+              ),
+              const SizedBox(height: 18),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAFCFB),
+                  border: Border.all(color: const Color(0xFFE3EBE8)),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Center(
+                      child: Text(
+                        'CITY FISH LANDING TERMINAL',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                          letterSpacing: 1,
+                          color: ink,
+                        ),
+                      ),
+                    ),
+                    const Center(
+                      child: Text(
+                        'Bagontaas · Valencia City',
+                        style:
+                            TextStyle(fontSize: 11, color: Color(0xFF71817C)),
+                      ),
+                    ),
+                    const Divider(height: 25),
+                    _ReviewRow('Receipt no.', listing.receiptNo),
+                    _ReviewRow('Buyer', listing.buyer.name),
+                    _ReviewRow(
+                      'Sale type',
+                      listing.type == SaleType.wholesale
+                          ? 'Wholesale'
+                          : 'Retail',
+                    ),
+                    _ReviewRow('Item', listing.fish),
+                    _ReviewRow(
+                      'Quantity',
+                      '${_number(listing.quantity)} ${listing.unit}',
+                    ),
+                    _ReviewRow(
+                        'Price / ${listing.unit}', _peso(listing.unitPrice)),
+                    _ReviewRow('Seller', listing.seller),
+                    const Divider(height: 19),
+                    _ReviewRow('AMOUNT DUE', _peso(listing.amount),
+                        strong: true),
+                    const SizedBox(height: 12),
+                    const Center(
+                      child: Text(
+                        'Take this receipt to the cashier.\nCash or credit payment is recorded separately.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF64736E),
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              const _InfoCard(
+                icon: Icons.print_outlined,
+                text:
+                    'Receipt layout is ready for printer integration. Printer model and connection method still need confirmation.',
+              ),
+              const SizedBox(height: 13),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: const Text('Done'),
+              ),
+            ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }
 
 class _RecordDetail extends StatelessWidget {
@@ -1209,68 +1319,69 @@ class _RecordDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFFD4DEDA),
-                borderRadius: BorderRadius.circular(4),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD4DEDA),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            'Listing details',
-            style: TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.w700,
-              color: ink,
-            ),
-          ),
-          const SizedBox(height: 14),
-          _ReviewRow('Receipt', listing.receiptNo),
-          _ReviewRow('Buyer', listing.buyer.name),
-          _ReviewRow('Buyer ID', listing.buyer.id),
-          _ReviewRow(
-            'Sale',
-            listing.type == SaleType.wholesale ? 'Wholesale' : 'Retail',
-          ),
-          _ReviewRow('Fish', listing.fish),
-          _ReviewRow(
-            'Quantity',
-            '${_number(listing.quantity)} ${listing.unit}',
-          ),
-          _ReviewRow('Price / ${listing.unit}', _peso(listing.unitPrice)),
-          _ReviewRow('Total', _peso(listing.amount), strong: true),
-          _ReviewRow('Seller source', listing.seller),
-          _ReviewRow('Saved', _timeLabel(listing.createdAt)),
-          const SizedBox(height: 14),
-          const _WarningCard(
-            text: 'Read-only listing. To fix a mistake, request an administrator-approved correction with a reason.',
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () => _requestCorrection(context, listing),
-            icon: const Icon(Icons.edit_note_rounded),
-            label: const Text('Request a correction'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(50),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(15),
+              const SizedBox(height: 18),
+              const Text(
+                'Listing details',
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                ),
               ),
-            ),
+              const SizedBox(height: 14),
+              _ReviewRow('Receipt', listing.receiptNo),
+              _ReviewRow('Buyer', listing.buyer.name),
+              _ReviewRow('Buyer ID', listing.buyer.id),
+              _ReviewRow(
+                'Sale',
+                listing.type == SaleType.wholesale ? 'Wholesale' : 'Retail',
+              ),
+              _ReviewRow('Fish', listing.fish),
+              _ReviewRow(
+                'Quantity',
+                '${_number(listing.quantity)} ${listing.unit}',
+              ),
+              _ReviewRow('Price / ${listing.unit}', _peso(listing.unitPrice)),
+              _ReviewRow('Total', _peso(listing.amount), strong: true),
+              _ReviewRow('Seller source', listing.seller),
+              _ReviewRow('Saved', _timeLabel(listing.createdAt)),
+              const SizedBox(height: 14),
+              const _WarningCard(
+                text:
+                    'Read-only listing. To fix a mistake, request an administrator-approved correction with a reason.',
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => _requestCorrection(context, listing),
+                icon: const Icon(Icons.edit_note_rounded),
+                label: const Text('Request a correction'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }
 
 Future<void> _requestCorrection(BuildContext context, Listing listing) async {
@@ -1322,50 +1433,50 @@ class _TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
-    children: [
-      Container(
-        width: 42,
-        height: 42,
-        decoration: BoxDecoration(
-          color: ink,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: const Icon(Icons.waves_rounded, color: Colors.white),
-      ),
-      const SizedBox(width: 10),
-      const Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Landing Ledger',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 15,
-                color: ink,
-              ),
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: ink,
+              borderRadius: BorderRadius.circular(14),
             ),
-            Text(
-              'CITY FISH TERMINAL',
-              style: TextStyle(
-                fontSize: 9,
-                letterSpacing: 1.3,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF71817C),
-              ),
+            child: const Icon(Icons.waves_rounded, color: Colors.white),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Landing Ledger',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                    color: ink,
+                  ),
+                ),
+                Text(
+                  'CITY FISH TERMINAL',
+                  style: TextStyle(
+                    fontSize: 9,
+                    letterSpacing: 1.3,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF71817C),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
-      const _DemoBadge(),
-      const SizedBox(width: 7),
-      IconButton(
-        onPressed: onSettings,
-        icon: const Icon(Icons.more_horiz_rounded),
-        style: IconButton.styleFrom(backgroundColor: Colors.white),
-      ),
-    ],
-  );
+          ),
+          const _DemoBadge(),
+          const SizedBox(width: 7),
+          IconButton(
+            onPressed: onSettings,
+            icon: const Icon(Icons.more_horiz_rounded),
+            style: IconButton.styleFrom(backgroundColor: Colors.white),
+          ),
+        ],
+      );
 }
 
 class _DemoBadge extends StatelessWidget {
@@ -1374,35 +1485,38 @@ class _DemoBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-    decoration: BoxDecoration(
-      color: inverse ? Colors.white.withOpacity(.14) : const Color(0xFFFFF3D9),
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 6,
-          height: 6,
-          decoration: BoxDecoration(
-            color: inverse ? const Color(0xFFFFD16A) : const Color(0xFFC28720),
-            shape: BoxShape.circle,
-          ),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        decoration: BoxDecoration(
+          color: inverse
+              ? Colors.white.withValues(alpha: .14)
+              : const Color(0xFFFFF3D9),
+          borderRadius: BorderRadius.circular(20),
         ),
-        const SizedBox(width: 5),
-        Text(
-          'DEMO',
-          style: TextStyle(
-            fontSize: 9,
-            letterSpacing: .8,
-            fontWeight: FontWeight.w800,
-            color: inverse ? Colors.white : const Color(0xFF8C6118),
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color:
+                    inverse ? const Color(0xFFFFD16A) : const Color(0xFFC28720),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              'DEMO',
+              style: TextStyle(
+                fontSize: 9,
+                letterSpacing: .8,
+                fontWeight: FontWeight.w800,
+                color: inverse ? Colors.white : const Color(0xFF8C6118),
+              ),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 }
 
 class _DemoStrip extends StatelessWidget {
@@ -1410,75 +1524,81 @@ class _DemoStrip extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-    decoration: BoxDecoration(
-      color: const Color(0xFFFFF5E0),
-      borderRadius: BorderRadius.circular(13),
-    ),
-    child: Row(
-      children: [
-        const Icon(Icons.science_outlined, color: Color(0xFF9B6E1E), size: 18),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              color: Color(0xFF76571D),
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF5E0),
+          borderRadius: BorderRadius.circular(13),
         ),
-      ],
-    ),
-  );
+        child: Row(
+          children: [
+            const Icon(Icons.science_outlined,
+                color: Color(0xFF9B6E1E), size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(
+                  color: Color(0xFF76571D),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 class _ConnectionNote extends StatelessWidget {
-  const _ConnectionNote();
+  const _ConnectionNote({required this.connected});
+  final bool connected;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(17),
-    ),
-    child: Row(
-      children: [
-        Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: const Color(0xFFDDF1E9),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Icon(Icons.wifi_rounded, color: sea, size: 20),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(17),
         ),
-        const SizedBox(width: 11),
-        const Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Connection required',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: ink,
-                  fontSize: 13,
-                ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: const Color(0xFFDDF1E9),
+                borderRadius: BorderRadius.circular(12),
               ),
-              SizedBox(height: 3),
-              Text(
-                'Live use needs a confirmed server response.',
-                style: TextStyle(color: Color(0xFF71817C), fontSize: 11),
+              child: const Icon(Icons.wifi_rounded, color: sea, size: 20),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    connected
+                        ? 'DAD desktop connected'
+                        : 'DAD desktop unavailable',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: ink,
+                      fontSize: 13,
+                    ),
+                  ),
+                  SizedBox(height: 3),
+                  Text(
+                    connected
+                        ? 'Buyer and fish catalogs loaded from DAD.'
+                        : 'Connect to the configured DAD API to load live catalogs.',
+                    style: TextStyle(color: Color(0xFF71817C), fontSize: 11),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const Icon(Icons.info_outline_rounded, color: sea, size: 19),
+          ],
         ),
-        const Icon(Icons.info_outline_rounded, color: sea, size: 19),
-      ],
-    ),
-  );
+      );
 }
 
 class _SectionTitle extends StatelessWidget {
@@ -1487,24 +1607,24 @@ class _SectionTitle extends StatelessWidget {
   final String subtitle;
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        title,
-        style: const TextStyle(
-          fontSize: 25,
-          fontWeight: FontWeight.w800,
-          color: ink,
-          letterSpacing: -.4,
-        ),
-      ),
-      const SizedBox(height: 4),
-      Text(
-        subtitle,
-        style: const TextStyle(fontSize: 13, color: Color(0xFF71817C)),
-      ),
-    ],
-  );
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 25,
+              fontWeight: FontWeight.w800,
+              color: ink,
+              letterSpacing: -.4,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF71817C)),
+          ),
+        ],
+      );
 }
 
 class _FieldLabel extends StatelessWidget {
@@ -1512,14 +1632,14 @@ class _FieldLabel extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Text(
-    text,
-    style: const TextStyle(
-      fontSize: 10,
-      letterSpacing: 1.1,
-      fontWeight: FontWeight.w800,
-      color: Color(0xFF62736E),
-    ),
-  );
+        text,
+        style: const TextStyle(
+          fontSize: 10,
+          letterSpacing: 1.1,
+          fontWeight: FontWeight.w800,
+          color: Color(0xFF62736E),
+        ),
+      );
 }
 
 class _HeroMetric extends StatelessWidget {
@@ -1528,23 +1648,23 @@ class _HeroMetric extends StatelessWidget {
   final String label;
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        value,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 19,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      const SizedBox(height: 3),
-      Text(
-        label,
-        style: const TextStyle(color: Color(0xFFD4E8E2), fontSize: 11),
-      ),
-    ],
-  );
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: const TextStyle(color: Color(0xFFD4E8E2), fontSize: 11),
+          ),
+        ],
+      );
 }
 
 class _SaleTypeToggle extends StatelessWidget {
@@ -1553,30 +1673,30 @@ class _SaleTypeToggle extends StatelessWidget {
   final ValueChanged<SaleType> onChanged;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(4),
-    decoration: BoxDecoration(
-      color: const Color(0xFFE8EFEC),
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Row(
-      children: [
-        _SaleOption(
-          title: 'Wholesale',
-          unit: 'per tub',
-          icon: Icons.inventory_2_outlined,
-          selected: value == SaleType.wholesale,
-          onTap: () => onChanged(SaleType.wholesale),
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE8EFEC),
+          borderRadius: BorderRadius.circular(16),
         ),
-        _SaleOption(
-          title: 'Retail',
-          unit: 'per kilo',
-          icon: Icons.shopping_basket_outlined,
-          selected: value == SaleType.retail,
-          onTap: () => onChanged(SaleType.retail),
+        child: Row(
+          children: [
+            _SaleOption(
+              title: 'Wholesale',
+              unit: 'per tub',
+              icon: Icons.inventory_2_outlined,
+              selected: value == SaleType.wholesale,
+              onTap: () => onChanged(SaleType.wholesale),
+            ),
+            _SaleOption(
+              title: 'Retail',
+              unit: 'per kilo',
+              icon: Icons.shopping_basket_outlined,
+              selected: value == SaleType.retail,
+              onTap: () => onChanged(SaleType.retail),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 }
 
 class _SaleOption extends StatelessWidget {
@@ -1594,59 +1714,59 @@ class _SaleOption extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) => Expanded(
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(13),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 7),
-        decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
           borderRadius: BorderRadius.circular(13),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: ink.withOpacity(.07),
-                    blurRadius: 9,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : [],
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: selected ? sea : const Color(0xFF7C8B87),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 7),
+            decoration: BoxDecoration(
+              color: selected ? Colors.white : Colors.transparent,
+              borderRadius: BorderRadius.circular(13),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: ink.withValues(alpha: .07),
+                        blurRadius: 9,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : [],
             ),
-            const SizedBox(width: 7),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? ink : const Color(0xFF62736E),
-                  ),
+                Icon(
+                  icon,
+                  size: 18,
+                  color: selected ? sea : const Color(0xFF7C8B87),
                 ),
-                Text(
-                  unit,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: Color(0xFF81908B),
-                  ),
+                const SizedBox(width: 7),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? ink : const Color(0xFF62736E),
+                      ),
+                    ),
+                    Text(
+                      unit,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Color(0xFF81908B),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }
 
 class _AmountPreview extends StatelessWidget {
@@ -1655,32 +1775,32 @@ class _AmountPreview extends StatelessWidget {
   final String unit;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-    decoration: BoxDecoration(
-      color: const Color(0xFFE6F2EF),
-      borderRadius: BorderRadius.circular(15),
-    ),
-    child: Row(
-      children: [
-        const Icon(Icons.calculate_outlined, color: sea, size: 19),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            'Amount  ·  ${_peso(amount)}',
-            style: const TextStyle(
-              color: ink,
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE6F2EF),
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.calculate_outlined, color: sea, size: 19),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Amount  ·  ${_peso(amount)}',
+                style: const TextStyle(
+                  color: ink,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
             ),
-          ),
+            Text(
+              'per $unit',
+              style: const TextStyle(fontSize: 10, color: Color(0xFF65736F)),
+            ),
+          ],
         ),
-        Text(
-          'per $unit',
-          style: const TextStyle(fontSize: 10, color: Color(0xFF65736F)),
-        ),
-      ],
-    ),
-  );
+      );
 }
 
 class _InfoCard extends StatelessWidget {
@@ -1689,29 +1809,29 @@ class _InfoCard extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(13),
-    decoration: BoxDecoration(
-      color: const Color(0xFFF0F5F3),
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 17, color: sea),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontSize: 11,
-              height: 1.45,
-              color: Color(0xFF536661),
-            ),
-          ),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0F5F3),
+          borderRadius: BorderRadius.circular(14),
         ),
-      ],
-    ),
-  );
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 17, color: sea),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 11,
+                  height: 1.45,
+                  color: Color(0xFF536661),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 class _WarningCard extends StatelessWidget {
@@ -1719,34 +1839,34 @@ class _WarningCard extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(13),
-    decoration: BoxDecoration(
-      color: const Color(0xFFFFF5E2),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: const Color(0xFFF3D99F)),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Icon(
-          Icons.warning_amber_rounded,
-          size: 18,
-          color: Color(0xFF9A6D19),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF5E2),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFF3D99F)),
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontSize: 11,
-              height: 1.45,
-              color: Color(0xFF79591E),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(
+              Icons.warning_amber_rounded,
+              size: 18,
+              color: Color(0xFF9A6D19),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 11,
+                  height: 1.45,
+                  color: Color(0xFF79591E),
+                ),
+              ),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 }
 
 class _ReviewRow extends StatelessWidget {
@@ -1756,35 +1876,35 @@ class _ReviewRow extends StatelessWidget {
   final bool strong;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: strong ? 13 : 12,
-              color: strong ? ink : const Color(0xFF71817C),
-              fontWeight: strong ? FontWeight.w800 : FontWeight.w500,
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: strong ? 13 : 12,
+                  color: strong ? ink : const Color(0xFF71817C),
+                  fontWeight: strong ? FontWeight.w800 : FontWeight.w500,
+                ),
+              ),
             ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              fontSize: strong ? 15 : 12,
-              color: ink,
-              fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: strong ? 15 : 12,
+                  color: ink,
+                  fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
             ),
-          ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 }
 
 class _ListingTile extends StatelessWidget {
@@ -1793,112 +1913,113 @@ class _ListingTile extends StatelessWidget {
   final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) => Card(
-    elevation: 0,
-    color: Colors.white,
-    margin: const EdgeInsets.only(bottom: 9),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(17),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Container(
-              width: 43,
-              height: 43,
-              decoration: BoxDecoration(
-                color: const Color(0xFFE6F2EF),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Icon(
-                listing.type == SaleType.wholesale
-                    ? Icons.inventory_2_outlined
-                    : Icons.shopping_basket_outlined,
-                color: sea,
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    listing.buyer.name,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                      color: ink,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${listing.fish} · ${_number(listing.quantity)} ${listing.unit} · ${listing.receiptNo}',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFF71817C),
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    _timeLabel(listing.createdAt),
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: Color(0xFF87938F),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+        elevation: 0,
+        color: Colors.white,
+        margin: const EdgeInsets.only(bottom: 9),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17)),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(17),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
               children: [
-                Text(
-                  _peso(listing.amount),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: ink,
+                Container(
+                  width: 43,
+                  height: 43,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE6F2EF),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    listing.type == SaleType.wholesale
+                        ? Icons.inventory_2_outlined
+                        : Icons.shopping_basket_outlined,
+                    color: sea,
+                    size: 20,
                   ),
                 ),
-                const SizedBox(height: 6),
-                const _SavedPill(),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        listing.buyer.name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: ink,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${listing.fish} · ${_number(listing.quantity)} ${listing.unit} · ${listing.receiptNo}',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFF71817C),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        _timeLabel(listing.createdAt),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFF87938F),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      _peso(listing.amount),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: ink,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const _SavedPill(),
+                  ],
+                ),
               ],
             ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }
 
 class _SavedPill extends StatelessWidget {
   const _SavedPill();
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-    decoration: BoxDecoration(
-      color: const Color(0xFFE2F2E9),
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: const Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.check_circle_rounded, size: 11, color: Color(0xFF36835B)),
-        SizedBox(width: 4),
-        Text(
-          'Saved',
-          style: TextStyle(
-            color: Color(0xFF36835B),
-            fontSize: 9,
-            fontWeight: FontWeight.w700,
-          ),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE2F2E9),
+          borderRadius: BorderRadius.circular(20),
         ),
-      ],
-    ),
-  );
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_circle_rounded,
+                size: 11, color: Color(0xFF36835B)),
+            SizedBox(width: 4),
+            Text(
+              'Saved',
+              style: TextStyle(
+                color: Color(0xFF36835B),
+                fontSize: 9,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 class _EmptyState extends StatelessWidget {
@@ -1912,24 +2033,24 @@ class _EmptyState extends StatelessWidget {
   final String detail;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 45),
-    child: Column(
-      children: [
-        Icon(icon, size: 37, color: const Color(0xFF9BAAA5)),
-        const SizedBox(height: 10),
-        Text(
-          title,
-          style: const TextStyle(fontWeight: FontWeight.w700, color: ink),
+        padding: const EdgeInsets.symmetric(vertical: 45),
+        child: Column(
+          children: [
+            Icon(icon, size: 37, color: const Color(0xFF9BAAA5)),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w700, color: ink),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              detail,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF71817C)),
+            ),
+          ],
         ),
-        const SizedBox(height: 4),
-        Text(
-          detail,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, color: Color(0xFF71817C)),
-        ),
-      ],
-    ),
-  );
+      );
 }
 
 class _SettingRow extends StatelessWidget {
@@ -1943,33 +2064,33 @@ class _SettingRow extends StatelessWidget {
   final String value;
   @override
   Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Row(
-      children: [
-        Icon(icon, color: sea, size: 19),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            title,
-            style: const TextStyle(
-              fontSize: 12,
-              color: ink,
-              fontWeight: FontWeight.w600,
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: sea, size: 19),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
-          ),
+            Text(
+              value,
+              style: const TextStyle(fontSize: 11, color: Color(0xFF71817C)),
+            ),
+          ],
         ),
-        Text(
-          value,
-          style: const TextStyle(fontSize: 11, color: Color(0xFF71817C)),
-        ),
-      ],
-    ),
-  );
+      );
 }
 
 String _peso(double value) =>
@@ -1977,9 +2098,9 @@ String _peso(double value) =>
 String _number(double value) => value == value.roundToDouble()
     ? value.toStringAsFixed(0)
     : value
-          .toStringAsFixed(2)
-          .replaceFirst(RegExp(r'0+$'), '')
-          .replaceFirst(RegExp(r'\.$'), '');
+        .toStringAsFixed(2)
+        .replaceFirst(RegExp(r'0+$'), '')
+        .replaceFirst(RegExp(r'\.$'), '');
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 String _todayLabel() {
@@ -2007,10 +2128,19 @@ String _timeLabel(DateTime date) {
     final difference = now.difference(date).inMinutes;
     if (difference < 1) return 'Just now';
     if (difference < 60) return '${difference}m ago';
-    final hour = date.hour > 12
-        ? date.hour - 12
-        : (date.hour == 0 ? 12 : date.hour);
+    final hour =
+        date.hour > 12 ? date.hour - 12 : (date.hour == 0 ? 12 : date.hour);
     return '${hour}:${date.minute.toString().padLeft(2, '0')} ${date.hour >= 12 ? 'PM' : 'AM'}';
   }
   return '${date.day}/${date.month}/${date.year}';
+}
+
+String _newUuid() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex =
+      bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }

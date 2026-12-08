@@ -1,58 +1,30 @@
-# Proposed lister API contract (for administrator / developer review)
+# MAD to DAD demo API contract
 
-This is an integration draft, not a live endpoint specification. Confirm the existing database schema, authentication, buyer identifiers, field names, and authorization with the terminal's system administrator before implementing it. Do not point a prototype at production records.
+The Flutter app now uses the development API implemented in the companion `DAD_Project` repository. The API runs inside the DAD desktop process and uses the same SQLite file as the desktop UI. It is a controlled classroom demo integration; it is not the terminal's production system and should not be exposed to the public internet.
 
-## Suggested flow
+## Configure and run
 
-1. The lister signs in with an individual account. The server, not only the phone UI, enforces the `lister` role.
-2. The app loads authorized buyers and fish items from the server. Buyer selection uses the stable buyer ID, not a typed free-text name.
-3. Before sending, the app creates a client-generated UUID and shows a review screen.
-4. The app sends one HTTPS JSON request. The server validates the user, buyer, units, required fields, and duplicate key; calculates or verifies the amount; writes the listing and receipt number; and returns the saved record.
-5. The app displays “Saved” and the receipt only after the server returns a confirmed record. If the response is missing or unsuccessful, the UI shows “Not confirmed” and allows the same idempotency key to be retried safely. The app must not claim success or store an offline listing.
-6. The buyer takes the receipt to the cashier. The cashier's desktop workflow records cash or credit against the transaction. The lister app does not accept payment.
+Start the DAD app with `LISTLINK_ENABLE_MOBILE_API=true` and set `LISTLINK_MOBILE_API_KEY` before launch. Bind it to the desktop's LAN address or `0.0.0.0:5097` using `LISTLINK_API_URL`. On Android, use the computer's reachable LAN IP, not `localhost`.
 
-## Example request
-
-```json
-{
-  "client_transaction_id": "4db97dcb-2e86-4be2-8cb5-3e33a48128bd",
-  "buyer_id": "BUY-1042",
-  "sale_type": "wholesale",
-  "fish_item_id": "FISH-012",
-  "quantity": 3,
-  "unit": "tub",
-  "unit_price": 1850.00,
-  "seller_source": "terminal",
-  "byahedor_id": null
-}
+```powershell
+flutter run --dart-define=LISTLINK_API_BASE_URL=http://192.168.1.20:5097 --dart-define=LISTLINK_API_KEY=your-demo-key --dart-define=LISTLINK_LISTER_ID=STAFF-L01
 ```
 
-## Example confirmed response
+Use the actual PC IP and the same demo key configured in DAD. Allow the chosen port through Windows Firewall on the private test network. The current prototype uses plain HTTP for this isolated demo, and Android cleartext traffic is enabled for that reason. Do not use real customer information or a public network.
 
-```json
-{
-  "transaction_id": "TX-20261201-000184",
-  "receipt_number": "CF-20261201-000184",
-  "client_transaction_id": "4db97dcb-2e86-4be2-8cb5-3e33a48128bd",
-  "buyer_id": "BUY-1042",
-  "sale_type": "wholesale",
-  "fish_item_id": "FISH-012",
-  "quantity": 3,
-  "unit": "tub",
-  "unit_price": 1850.00,
-  "amount": 5550.00,
-  "lister_id": "STAFF-008",
-  "saved_at": "2026-12-01T02:15:32+08:00",
-  "status": "saved"
-}
-```
+## Routes
 
-## Suggested endpoints
+All mobile routes require `X-ListLink-Api-Key`.
 
-- `GET /api/v1/mobile/buyers?query=...` — authorized buyer lookup, with stable IDs and any approved credit-verification flag.
-- `GET /api/v1/mobile/fish-items` — allowed fish item list and identifiers.
-- `POST /api/v1/mobile/listings` — create or return the existing record for a repeated `client_transaction_id`.
-- `GET /api/v1/mobile/listings?from=...&to=...&query=...` — lister's read-only retrieval scope.
-- `POST /api/v1/mobile/correction-requests` — submit a reason and proposed field change for administrator review; this does not edit the listing.
+- `GET /api/v1/mobile/buyers` returns DAD's active customer list with buyer ID, name, address, and credit verification flag.
+- `GET /api/v1/mobile/fish-items` returns fish IDs/names and default prices per kg and tub.
+- `POST /api/v1/mobile/listings` validates and saves one sale line; response includes the DAD-generated receipt number and saved timestamp.
+- `GET /health` reports API readiness and is used as a non-secret connectivity check.
 
-The actual route names and payload above are suggestions to discuss with the authorized system owner. Protect the API with TLS, individual authentication, server-side role checks, audit timestamps, and duplicate protection. Keep payment records in the cashier module and link them to the server-issued transaction ID.
+The app sends the selected server buyer and fish IDs, `lister_id`, sale type, quantity, unit, unit price, and seller source. Wholesale sends `tub`; retail sends `kg`. A client-generated UUID is retained across retries for identical details, so a lost response does not create a second transaction. The app shows a receipt only after a confirmed `saved` response.
+
+## Data and limitations
+
+The DAD test catalog is seeded demo data. Byahedor names in the MAD dropdown are demonstration values; confirm actual identifiers with the team and update the selector before using test scenarios that depend on byahedor records. DAD currently accepts a source string but does not perform commission calculations. Listings are one fish line each. Cash or credit payment stays with the cashier desktop workflow. No offline queue is implemented.
+
+The shared demo key is not individual staff authentication, HTTP is not encrypted, and the seed catalog is not production data. The API must stay on a trusted private lab network for this project. Production use requires a secure server/API deployment, TLS, per-user authentication and role checks, and an approved data migration/integration plan.
