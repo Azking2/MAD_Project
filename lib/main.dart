@@ -178,6 +178,10 @@ class _ListerShellState extends State<ListerShell> {
 
   Future<void> _openTab(int index) async {
     setState(() => _tab = index);
+    if (index == 1 && _api.isConfigured && !_catalogBusy) {
+      await _loadCatalogs();
+      return;
+    }
     if (index != 2 || !_api.isConfigured || _catalogBusy) return;
     final revision = ++_historyRevision;
     try {
@@ -622,15 +626,21 @@ class _NewListingPageState extends State<NewListingPage> {
             text:
                 'Connected to the DAD demo database · server confirms each save',
           ),
-        if (widget.catalogError != null)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: widget.catalogBusy ? null : widget.onRefreshCatalog,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Retry connection'),
-            ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: widget.catalogBusy ? null : widget.onRefreshCatalog,
+            icon: widget.catalogBusy
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+            label: Text(widget.catalogError == null
+                ? 'Refresh buyer and fish list'
+                : 'Retry connection'),
           ),
+        ),
         const SizedBox(height: 20),
         AbsorbPointer(
             absorbing: _busy,

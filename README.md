@@ -34,6 +34,7 @@ If `LISTLINK_API_BASE_URL` or `LISTLINK_API_KEY` is missing, catalog loading and
 ## What the app does
 
 - Loads buyer IDs/names and fish IDs/names/prices from the DAD database.
+- Refreshes the buyer and fish catalog when opening **New list**; a manual refresh action is also available so customer changes made in DAD become selectable without restarting MAD.
 - Captures one wholesale (per tub) or retail (per kg) fish line, selected buyer, price, and seller source.
 - Reviews the details, calculates the line total, and sends a server-confirmed listing to DAD.
 - Shows DAD's receipt number after confirmation; the buyer takes the receipt to the cashier for payment recording in the desktop app.
