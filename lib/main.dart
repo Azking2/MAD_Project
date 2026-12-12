@@ -81,6 +81,7 @@ class Listing {
     required this.unitPrice,
     required this.seller,
     required this.createdAt,
+    this.requestedPaymentType = 'cash',
     this.demo = true,
   });
 
@@ -98,6 +99,7 @@ class Listing {
             ? 'Terminal stock'
             : 'Byahedor — ${row['byahedor_id']}',
         createdAt: DateTime.parse(requiredText(row, 'saved_at')).toLocal(),
+        requestedPaymentType: row['requested_payment_type'] as String? ?? 'cash',
         demo: false,
       );
 
@@ -110,6 +112,7 @@ class Listing {
   final double unitPrice;
   final String seller;
   final DateTime createdAt;
+  final String requestedPaymentType;
   final bool demo;
   double get amount => quantity * unitPrice;
 }
@@ -444,6 +447,7 @@ class _NewListingPageState extends State<NewListingPage> {
   ApiFishItem? get _fish =>
       widget.fishItems.where((item) => item.id == _fishId).firstOrNull;
   SaleType _type = SaleType.wholesale;
+  String _requestedPaymentType = 'cash';
   String _seller = 'Terminal stock';
   bool _busy = false;
 
@@ -510,6 +514,7 @@ class _NewListingPageState extends State<NewListingPage> {
         unit: _unit,
         unitPrice: _price,
         amount: _amount,
+        requestedPaymentType: _requestedPaymentType,
         seller: _seller,
         possibleDuplicate: matches.isNotEmpty,
       ),
@@ -523,6 +528,7 @@ class _NewListingPageState extends State<NewListingPage> {
       widget.api.listerId,
       _buyer!.id,
       _type.name,
+      _requestedPaymentType,
       _fish!.id,
       _quantity,
       _price,
@@ -540,6 +546,7 @@ class _NewListingPageState extends State<NewListingPage> {
         clientTransactionId: retryId,
         buyerId: _buyer!.id,
         saleType: _type.name,
+        requestedPaymentType: _requestedPaymentType,
         fishItemId: _fish!.id,
         quantity: _quantity,
         unitPrice: _price,
@@ -572,6 +579,7 @@ class _NewListingPageState extends State<NewListingPage> {
           unitPrice: _price,
           seller: _seller,
           createdAt: saved.savedAt,
+          requestedPaymentType: _requestedPaymentType,
           demo: false,
         );
       }
@@ -837,6 +845,19 @@ class _NewListingPageState extends State<NewListingPage> {
                   ),
                   const SizedBox(height: 13),
                   _AmountPreview(amount: _amount, unit: _unit),
+                  const SizedBox(height: 20),
+                  const _FieldLabel('BUYER PAYMENT REQUEST'),
+                  const SizedBox(height: 5),
+                  const Text('This is a request only. The cashier confirms the final payment decision.', style: TextStyle(fontSize: 12, color: Color(0xFF71817C))),
+                  const SizedBox(height: 8),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'cash', label: Text('Cash'), icon: Icon(Icons.payments_outlined)),
+                      ButtonSegment(value: 'credit', label: Text('Customer credit'), icon: Icon(Icons.account_balance_wallet_outlined)),
+                    ],
+                    selected: {_requestedPaymentType},
+                    onSelectionChanged: (value) => setState(() => _requestedPaymentType = value.first),
+                  ),
                   const SizedBox(height: 20),
                   const _FieldLabel('SELLER SOURCE'),
                   const SizedBox(height: 8),
@@ -1203,6 +1224,7 @@ class _ReviewSheet extends StatelessWidget {
     required this.unit,
     required this.unitPrice,
     required this.amount,
+    required this.requestedPaymentType,
     required this.seller,
     required this.possibleDuplicate,
   });
@@ -1213,6 +1235,7 @@ class _ReviewSheet extends StatelessWidget {
   final String unit;
   final double unitPrice;
   final double amount;
+  final String requestedPaymentType;
   final String seller;
   final bool possibleDuplicate;
 
@@ -1270,6 +1293,7 @@ class _ReviewSheet extends StatelessWidget {
                       'Sale',
                       type == SaleType.wholesale ? 'Wholesale' : 'Retail',
                     ),
+                    _ReviewRow('Buyer requests', requestedPaymentType == 'cash' ? 'Cash' : 'Customer credit'),
                     _ReviewRow('Fish', fish),
                     _ReviewRow('Quantity', '${_number(quantity)} $unit'),
                     _ReviewRow('Price per $unit', _peso(unitPrice)),

@@ -48,7 +48,8 @@ Future<void> main() async {
           body['fish_item_id'] != 'FISH-012' ||
           body['lister_id'] != 'STAFF-L01' ||
           body['unit'] != 'tub' ||
-          body['seller_source'] != 'terminal') {
+          body['seller_source'] != 'terminal' ||
+          body['requested_payment_type'] != 'credit') {
         request.response.statusCode = HttpStatus.badRequest;
         request.response.write('Invalid payload');
       } else {
@@ -90,6 +91,7 @@ Future<void> main() async {
           quantity: 2,
           unitPrice: 1850,
           sellerSource: 'terminal',
+          requestedPaymentType: 'credit',
         );
     final saved = await submit();
     if (saved.replayed ||

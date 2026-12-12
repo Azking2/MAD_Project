@@ -138,6 +138,7 @@ class MobileApiClient {
     required double quantity,
     required double unitPrice,
     required String sellerSource,
+    String requestedPaymentType = 'cash',
     String? byahedorId,
   }) async {
     final payload = <String, dynamic>{
@@ -145,6 +146,7 @@ class MobileApiClient {
       'buyer_id': buyerId,
       'lister_id': listerId,
       'sale_type': saleType,
+      'requested_payment_type': requestedPaymentType,
       'fish_item_id': fishItemId,
       'quantity': quantity,
       'unit': saleType == 'wholesale' ? 'tub' : 'kg',
