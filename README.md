@@ -2,6 +2,12 @@
 
 Flutter/Dart Android app for the City Fish Landing Terminal lister workflow. The app is wired to the development API in the companion [DAD_Project](https://github.com/Azking2/DAD_Project) repo. New listings use buyer/fish records returned by DAD and are written by DAD into the same SQLite database the desktop application opens.
 
+## Connected MAD–DAD architecture
+
+The diagram shows how the MAD Android app and DAD desktop app exchange listings and related data through the classroom development API and shared SQLite database.
+
+![Architecture diagram showing the MAD Android app communicating with the DAD desktop app through the development API and shared SQLite database](docs/architecture/listlink-mad-dad-architecture.png)
+
 ## Run the connected demo
 
 ### Windows with an Android emulator or a USB debugging phone
