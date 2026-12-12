@@ -48,9 +48,14 @@ try {
     }
     try { $null = Invoke-RestMethod "$endpoint/api/v1/mobile/buyers" -Headers $headers -TimeoutSec 5 }
     catch { throw "Could not authenticate with the desktop on port $Port. Close the other listener or use -Port with a free port." }
-    & $adb -s $DeviceId reverse "tcp:$Port" "tcp:$Port"
-    if ($LASTEXITCODE) { throw 'Android port forwarding failed.' }
-    & flutter run -d $DeviceId "--dart-define-from-file=$config" --no-resident
+    $flutterOptions = @("--dart-define-from-file=$config")
+    if ($DeviceId -match '^emulator-\d+$') {
+        $flutterOptions += '--dart-define=LISTLINK_ANDROID_EMULATOR=true'
+    } else {
+        & $adb -s $DeviceId reverse "tcp:$Port" "tcp:$Port"
+        if ($LASTEXITCODE) { throw 'Android port forwarding failed.' }
+    }
+    & flutter run -d $DeviceId @flutterOptions --no-resident
     if ($LASTEXITCODE) { throw 'Flutter could not launch Landing Ledger.' }
 } finally {
     Pop-Location

@@ -194,7 +194,14 @@ class MobileApiClient {
         'Set LISTLINK_API_BASE_URL and LISTLINK_API_KEY first.',
       );
     try {
-      final uri = Uri.parse('$baseUrl$path');
+      var uri = Uri.parse('$baseUrl$path');
+      // The Android emulator exposes the PC's loopback interface at 10.0.2.2.
+      // Keep baseUrl stable because pending sales use it to identify the cashier.
+      if (const bool.fromEnvironment('LISTLINK_ANDROID_EMULATOR') &&
+          Platform.isAndroid &&
+          uri.host == '127.0.0.1') {
+        uri = uri.replace(host: '10.0.2.2');
+      }
       final request =
           await _http.openUrl(method, uri).timeout(const Duration(seconds: 12));
       request.headers.set('X-ListLink-Api-Key', apiKey);

@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 
@@ -125,6 +126,7 @@ class _ListerShellState extends State<ListerShell> {
   List<ApiBuyer> _buyers = const [];
   List<ApiFishItem> _fishItems = const [];
   bool _catalogBusy = false;
+  Timer? _connectionRetry;
   String? _catalogError;
   int _tab = 0;
   final List<Listing> _listings = [];
@@ -135,7 +137,16 @@ class _ListerShellState extends State<ListerShell> {
     _loadCatalogs();
   }
 
+  @override
+  void dispose() {
+    _connectionRetry?.cancel();
+    _api.close();
+    super.dispose();
+  }
+
   Future<void> _loadCatalogs() async {
+    _connectionRetry?.cancel();
+    if (_catalogBusy) return;
     if (!_api.isConfigured) {
       setState(
         () => _catalogError =
@@ -166,11 +177,13 @@ class _ListerShellState extends State<ListerShell> {
             : null;
       });
     } on MobileApiException catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _catalogBusy = false;
           _catalogError = error.message;
         });
+        _connectionRetry = Timer(const Duration(seconds: 5), _loadCatalogs);
+      }
     }
   }
 

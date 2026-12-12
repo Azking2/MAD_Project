@@ -12,7 +12,7 @@ Start an emulator in Android Studio or attach an authorized USB debugging phone.
 .\Start-ConnectedDemo.ps1
 ```
 
-The launcher builds and opens the cashier, forwards a device-local port with ADB, then installs and opens Landing Ledger with matching settings. Keep the cashier open. Submit a listing from **New list** and find its receipt in **Lister listings**. Rerun the launcher after disconnecting the device or restarting the PC. Pairing settings are saved under `%LOCALAPPDATA%\ListLinkDAD`. The default SQLite database is `listlink.db` in that folder.
+The launcher builds and opens the cashier and installs Landing Ledger with matching settings. The paired Android emulator uses its host address `10.0.2.2`, which works across emulator restarts. A physical USB debugging phone uses ADB port forwarding. Keep the cashier open. Submit a listing from **New list** and find its receipt in **Lister listings**. After initial pairing, double-click the updated Windows cashier executable and open Landing Ledger on the emulator in either order. If the initial catalog connection fails, the app retries every five seconds. For a USB phone, rerun the launcher after reconnecting it. Pairing settings are saved under `%LOCALAPPDATA%\ListLinkDAD`. The default SQLite database is `listlink.db` in that folder.
 
 Use `-DesktopProject 'C:\path\to\DAD_Project'` for a different checkout location, or `-DeviceId emulator-5554` to choose between devices.
 
