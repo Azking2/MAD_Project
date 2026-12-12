@@ -427,7 +427,9 @@ class _NewListingPageState extends State<NewListingPage> {
   final _quantityController = TextEditingController();
   final _priceController = TextEditingController();
   ApiBuyer? _buyer;
-  ApiFishItem? _fish;
+  String? _fishId;
+  ApiFishItem? get _fish =>
+      widget.fishItems.where((item) => item.id == _fishId).firstOrNull;
   SaleType _type = SaleType.wholesale;
   String _seller = 'Terminal stock';
   bool _busy = false;
@@ -753,8 +755,8 @@ class _NewListingPageState extends State<NewListingPage> {
                   const SizedBox(height: 20),
                   const _FieldLabel('FISH ITEM'),
                   const SizedBox(height: 8),
-                  DropdownButtonFormField<ApiFishItem>(
-                    initialValue: _fish,
+                  DropdownButtonFormField<String>(
+                    initialValue: _fish?.id,
                     key: ValueKey(
                       widget.fishItems.map((item) => item.id).join(','),
                     ),
@@ -764,10 +766,10 @@ class _NewListingPageState extends State<NewListingPage> {
                     items: widget.fishItems
                         .map(
                           (fish) => DropdownMenuItem(
-                              value: fish, child: Text(fish.name)),
+                              value: fish.id, child: Text(fish.name)),
                         )
                         .toList(),
-                    onChanged: (value) => setState(() => _fish = value),
+                    onChanged: (value) => setState(() => _fishId = value),
                   ),
                   const SizedBox(height: 20),
                   const _FieldLabel('QUANTITY AND PRICE'),
