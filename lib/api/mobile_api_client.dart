@@ -42,12 +42,38 @@ class ApiFishItem {
   final double pricePerKg;
   final double pricePerTub;
 
+  // Catalog refreshes create new objects; dropdown selections should remain
+  // stable when the same fish ID is returned again.
+  @override
+  bool operator ==(Object other) => other is ApiFishItem && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+
   factory ApiFishItem.fromJson(Map<String, dynamic> json) => ApiFishItem(
         id: requiredText(json, 'fish_item_id'),
         name: requiredText(json, 'name'),
         pricePerKg: (json['price_per_kg'] as num).toDouble(),
         pricePerTub: (json['price_per_tub'] as num).toDouble(),
       );
+}
+
+class ListingItemInput {
+  const ListingItemInput(
+      {required this.fishItemId,
+      required this.quantity,
+      required this.unit,
+      required this.unitPrice});
+  final String fishItemId;
+  final double quantity;
+  final String unit;
+  final double unitPrice;
+  Map<String, dynamic> toJson() => {
+        'fish_item_id': fishItemId,
+        'quantity': quantity,
+        'unit': unit,
+        'unit_price': double.parse(unitPrice.toStringAsFixed(2))
+      };
 }
 
 class SavedListing {
@@ -134,23 +160,19 @@ class MobileApiClient {
     required String clientTransactionId,
     required String buyerId,
     required String saleType,
-    required String fishItemId,
-    required double quantity,
-    required double unitPrice,
-    required String sellerSource,
-    String? byahedorId,
+    required List<ListingItemInput> items,
   }) async {
     final payload = <String, dynamic>{
       'client_transaction_id': clientTransactionId,
       'buyer_id': buyerId,
       'lister_id': listerId,
       'sale_type': saleType,
-      'fish_item_id': fishItemId,
-      'quantity': quantity,
-      'unit': saleType == 'wholesale' ? 'tub' : 'kg',
-      'unit_price': double.parse(unitPrice.toStringAsFixed(2)),
-      'seller_source': sellerSource,
-      'byahedor_id': byahedorId,
+      'fish_item_id': items.first.fishItemId,
+      'quantity': items.first.quantity,
+      'unit': items.first.unit,
+      'unit_price': items.first.toJson()['unit_price'],
+      'seller_source': 'terminal',
+      'items': items.map((item) => item.toJson()).toList(),
     };
     final response = await _request(
       'POST',

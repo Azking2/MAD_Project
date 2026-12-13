@@ -1,5 +1,9 @@
 # MAD Project — Landing Ledger
 
+## Current lister transaction flow
+
+One receipt can contain one or more fish lines. Each line stores its own catalog fish, quantity, unit (`kg`, `tub`, or `banyera`), and unit price; no weight or container conversion is inferred. The DAD mobile API writes all lines under one sale transaction and returns that receipt in listing history. The lister screen defaults to one fish line and can add more, so one-fish entries remain supported. Seller source is currently set to terminal stock by the app. Receipt printing requests a compact 80 mm paper size with height based on the receipt contents. MAD can also print the buyer's stated cash, credit, or partial-credit plan as an unconfirmed note; it does not send or persist payment information in DAD, and the cashier must verify and record actual payment.
+
 Flutter/Dart Android app for the City Fish Landing Terminal lister workflow. The app is wired to the development API in the companion [DAD_Project](https://github.com/Azking2/DAD_Project) repo. New listings use buyer/fish records returned by DAD and are written by DAD into the same SQLite database the desktop application opens.
 
 ## Connected MAD–DAD architecture
@@ -41,9 +45,9 @@ If `LISTLINK_API_BASE_URL` or `LISTLINK_API_KEY` is missing, catalog loading and
 
 - Loads buyer IDs/names and fish IDs/names/prices from the DAD database.
 - Refreshes the buyer and fish catalog when opening **New list**; a manual refresh action is also available so customer changes made in DAD become selectable without restarting MAD.
-- Captures one wholesale (per tub) or retail (per kg) fish line, selected buyer, price, and seller source.
+- Captures one or more fish lines, selected buyer, price, and a buyer-declared payment plan for cashier review.
 - Reviews the details, calculates the line total, and sends a server-confirmed listing to DAD.
-- Shows DAD's receipt number after confirmation; the buyer takes the receipt to the cashier for payment recording in the desktop app.
+- Shows DAD's receipt number after confirmation; the receipt can show the buyer-declared payment plan, but the cashier must verify and record actual payment in the desktop app.
 - Reloads confirmed mobile receipts for the configured lister from desktop SQLite at startup and when opening Records. Recent duplicate warnings use this history.
 
 ## Current demo constraints
@@ -51,7 +55,7 @@ If `LISTLINK_API_BASE_URL` or `LISTLINK_API_KEY` is missing, catalog loading and
 - DAD supplies seed/demo data, not the terminal's live buyers or production records.
 - DAD's shared API key and HTTP are classroom demo controls only. The Android manifest permits cleartext HTTP for the trusted local-network test. Do not expose this API publicly or use real customer data.
 - The configured `STAFF-L01` is the DAD demo lister. Byahedor dropdown names are placeholders and must be confirmed before relying on them in evaluation.
-- One fish item per listing, no offline queue, no payment entry from the lister, and no commission calculation.
+- No offline queue or commission calculation. Buyer-declared payment plans are shown on the immediate receipt only and are not saved in DAD or included in server history; full or partial credit is offered only for buyers marked credit-verified, and the cashier must verify each payment.
 - For a production deployment, replace the demo key/HTTP with individual sign-in, role enforcement, TLS, and an approved server/database integration.
 
 ## Related repositories

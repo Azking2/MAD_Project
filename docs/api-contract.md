@@ -21,11 +21,11 @@ All mobile routes require `X-ListLink-Api-Key`.
 - `POST /api/v1/mobile/listings` validates and saves one sale line; response includes the DAD-generated receipt number and saved timestamp.
 - `GET /health` reports API readiness and is used as a non-secret connectivity check.
 
-The app sends the selected server buyer and fish IDs, `lister_id`, sale type, quantity, unit, unit price, and seller source. Wholesale sends `tub`; retail sends `kg`. A client-generated UUID is retained across retries for identical details, so a lost response does not create a second transaction. The app shows a receipt only after a confirmed `saved` response.
+The app sends the selected server buyer and fish IDs, `lister_id`, sale type, quantity, unit, unit price, and seller source. Wholesale sends `tub`; retail sends `kg`. A client-generated UUID is retained across retries for identical details, so a lost response does not create a second transaction. The app shows a receipt only after a confirmed `saved` response. MAD may show and print the buyer's stated cash, credit, or partial-credit plan, but that declaration is not part of this API request or persisted in DAD.
 
 ## Data and limitations
 
-The DAD test catalog is seeded demo data. Byahedor names in the MAD dropdown are demonstration values; confirm actual identifiers with the team and update the selector before using test scenarios that depend on byahedor records. DAD currently accepts a source string but does not perform commission calculations. Listings are one fish line each. Cash or credit payment stays with the cashier desktop workflow. No offline queue is implemented.
+The DAD test catalog is seeded demo data. Byahedor names in the MAD dropdown are demonstration values; confirm actual identifiers with the team and update the selector before using test scenarios that depend on byahedor records. DAD currently accepts a source string but does not perform commission calculations. Cash or credit payment stays with the cashier desktop workflow. The lister's payment-plan note is unconfirmed, appears only on the immediate MAD receipt, and is not available in DAD history. Only buyers marked credit-verified can select credit plans; the cashier still checks eligibility and records the actual payment. No offline queue is implemented.
 
 The shared demo key is not individual staff authentication, HTTP is not encrypted, and the seed catalog is not production data. The API must stay on a trusted private lab network for this project. Production use requires a secure server/API deployment, TLS, per-user authentication and role checks, and an approved data migration/integration plan.
 

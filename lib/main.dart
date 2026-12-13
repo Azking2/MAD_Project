@@ -60,7 +60,32 @@ class FishLandingApp extends StatelessWidget {
 
 const deviceServices = MethodChannel('listlink/device');
 
-enum SaleType { wholesale, retail }
+enum SaleType { wholesale, retail, mixed }
+enum PaymentPlan { cash, credit, partialCredit }
+
+String _paymentPlanLabel(PaymentPlan plan) => switch (plan) {
+      PaymentPlan.cash => 'Cash',
+      PaymentPlan.credit => 'In credit',
+      PaymentPlan.partialCredit => 'Partial payment',
+    };
+
+String _plannedPaymentLabel(PaymentPlan plan) =>
+    plan == PaymentPlan.partialCredit
+        ? 'Partial payment (unconfirmed)'
+        : 'Planned payment at cashier';
+
+class ListingLine {
+  const ListingLine(
+      {required this.fish,
+      required this.quantity,
+      required this.unit,
+      required this.unitPrice});
+  final String fish;
+  final double quantity;
+  final String unit;
+  final double unitPrice;
+  double get amount => quantity * unitPrice;
+}
 
 class Buyer {
   const Buyer(this.id, this.name, this.area, {this.creditVerified = false});
@@ -81,6 +106,9 @@ class Listing {
     required this.unitPrice,
     required this.seller,
     required this.createdAt,
+    this.lines = const [],
+    this.paymentPlan,
+    this.plannedPaymentAtCashier,
     this.demo = true,
   });
 
@@ -98,6 +126,15 @@ class Listing {
             ? 'Terminal stock'
             : 'Byahedor — ${row['byahedor_id']}',
         createdAt: DateTime.parse(requiredText(row, 'saved_at')).toLocal(),
+        lines: (row['items'] as List<dynamic>?)?.map((raw) {
+              final item = raw as Map<String, dynamic>;
+              return ListingLine(
+                  fish: requiredText(item, 'fish'),
+                  quantity: (item['quantity'] as num).toDouble(),
+                  unit: requiredText(item, 'unit'),
+                  unitPrice: (item['unit_price'] as num).toDouble());
+            }).toList() ??
+            const [],
         demo: false,
       );
 
@@ -110,8 +147,31 @@ class Listing {
   final double unitPrice;
   final String seller;
   final DateTime createdAt;
+  final List<ListingLine> lines;
+  // Buyer-declared only. The cashier remains responsible for confirming and
+  // recording the actual payment in the cashier system.
+  final PaymentPlan? paymentPlan;
+  final double? plannedPaymentAtCashier;
   final bool demo;
-  double get amount => quantity * unitPrice;
+  double get amount => lines.isEmpty
+      ? quantity * unitPrice
+      : lines.fold(0, (sum, line) => sum + line.amount);
+
+  Listing withBuyerPaymentIntent(PaymentPlan plan, double plannedPayment) => Listing(
+        receiptNo: receiptNo,
+        buyer: buyer,
+        type: type,
+        fish: fish,
+        quantity: quantity,
+        unit: unit,
+        unitPrice: unitPrice,
+        seller: seller,
+        createdAt: createdAt,
+        lines: lines,
+        paymentPlan: plan,
+        plannedPaymentAtCashier: plannedPayment,
+        demo: demo,
+      );
 }
 
 class ListerShell extends StatefulWidget {
@@ -240,6 +300,7 @@ class _ListerShellState extends State<ListerShell> {
       ),
       RecordsPage(listings: _listings),
       AccountPage(
+          listings: _listings,
           connectionStatus: _catalogError ??
               (_catalogBusy
                   ? 'Connecting to the cashier PC…'
@@ -435,29 +496,69 @@ class NewListingPage extends StatefulWidget {
   State<NewListingPage> createState() => _NewListingPageState();
 }
 
+class _FishDraft {
+  String? fishId;
+  String? unit;
+  final quantity = TextEditingController();
+  final price = TextEditingController();
+  void dispose() {
+    quantity.dispose();
+    price.dispose();
+  }
+
+  double get qty => double.tryParse(quantity.text) ?? 0;
+  double get unitPrice => double.tryParse(price.text) ?? 0;
+}
+
 class _NewListingPageState extends State<NewListingPage> {
   final _formKey = GlobalKey<FormState>();
-  final _quantityController = TextEditingController();
-  final _priceController = TextEditingController();
   ApiBuyer? _buyer;
-  String? _fishId;
-  ApiFishItem? get _fish =>
-      widget.fishItems.where((item) => item.id == _fishId).firstOrNull;
-  SaleType _type = SaleType.wholesale;
-  String _seller = 'Terminal stock';
+  PaymentPlan _paymentPlan = PaymentPlan.cash;
+  final _plannedPaidNowController = TextEditingController();
+  final List<_FishDraft> _fishLines = [_FishDraft()];
+  int _formRevision = 0;
   bool _busy = false;
+  bool _reviewing = false;
 
   @override
   void dispose() {
-    _quantityController.dispose();
-    _priceController.dispose();
+    _plannedPaidNowController.dispose();
+    for (final line in _fishLines) {
+      line.dispose();
+    }
     super.dispose();
   }
 
-  double get _quantity => double.tryParse(_quantityController.text) ?? 0;
-  double get _price => double.tryParse(_priceController.text) ?? 0;
-  double get _amount => _quantity * _price;
-  String get _unit => _type == SaleType.wholesale ? 'tub' : 'kg';
+  double get _amount =>
+      _fishLines.fold(0, (sum, line) => sum + line.qty * line.unitPrice);
+
+  double get _plannedPaymentAtCashier => switch (_paymentPlan) {
+        PaymentPlan.cash => _amount,
+        PaymentPlan.credit => 0,
+        PaymentPlan.partialCredit =>
+          double.tryParse(_plannedPaidNowController.text) ?? 0,
+      };
+
+  void _resetFormForNextListing() {
+    for (final line in _fishLines) {
+      line.dispose();
+    }
+    setState(() {
+      _fishLines
+        ..clear()
+        ..add(_FishDraft());
+      _buyer = null;
+      _paymentPlan = PaymentPlan.cash;
+      _plannedPaidNowController.clear();
+      _formRevision++;
+    });
+  }
+
+  SaleType get _type {
+    final units = _fishLines.map((line) => line.unit).whereType<String>().toSet();
+    if (units.length > 1 || units.contains('banyera')) return SaleType.mixed;
+    return units.contains('kg') ? SaleType.retail : SaleType.wholesale;
+  }
 
   Future<void> _chooseBuyer() async {
     final selected = await showModalBottomSheet<ApiBuyer>(
@@ -470,64 +571,118 @@ class _NewListingPageState extends State<NewListingPage> {
       builder: (context) =>
           _BuyerPicker(selected: _buyer, buyers: widget.buyers),
     );
-    if (selected != null) setState(() => _buyer = selected);
+    if (selected != null) {
+      setState(() {
+        _buyer = selected;
+        _paymentPlan = PaymentPlan.cash;
+        _plannedPaidNowController.clear();
+      });
+    }
   }
 
   Future<void> _reviewAndSave() async {
+    if (_busy || _reviewing) return;
     if (!_formKey.currentState!.validate()) return;
-    if (_buyer == null || _fish == null) {
+    if (_buyer == null ||
+        _fishLines.any((line) =>
+            line.fishId == null ||
+            !widget.fishItems.any((fish) => fish.id == line.fishId) ||
+            line.unit == null)) {
       _toast(_buyer == null
           ? 'Choose a buyer before continuing.'
-          : 'Choose a fish item before continuing.');
+          : 'Choose a fish and unit for every line.');
       return;
     }
+    if (!_buyer!.creditVerified && _paymentPlan != PaymentPlan.cash) {
+      _toast('Only buyers marked credit-verified may request credit.');
+      return;
+    }
+    final lines = _fishLines
+        .map((line) {
+          final fish = widget.fishItems.firstWhere((item) => item.id == line.fishId);
+          return ListingLine(
+              fish: fish.name,
+              quantity: line.qty,
+              unit: line.unit!,
+              unitPrice: line.unitPrice);
+        })
+        .toList();
     final matches = widget.listings
         .where(
           (item) =>
-              item.buyer.id == _buyer!.id &&
-              item.fish == _fish!.name &&
-              item.type == _type &&
-              DateTime.now().difference(item.createdAt).inMinutes < 15,
+          item.buyer.id == _buyer!.id &&
+              DateTime.now().difference(item.createdAt) >= Duration.zero &&
+              DateTime.now().difference(item.createdAt) <=
+                  const Duration(minutes: 15) &&
+              _sameFishLines(item, lines),
         )
         .toList();
-    final proceed = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      builder: (context) => _ReviewSheet(
-        buyer: Buyer(
-          _buyer!.id,
-          _buyer!.name,
-          _buyer!.address,
-          creditVerified: _buyer!.creditVerified,
-        ),
-        fish: _fish!.name,
-        type: _type,
-        quantity: _quantity,
-        unit: _unit,
-        unitPrice: _price,
-        amount: _amount,
-        seller: _seller,
-        possibleDuplicate: matches.isNotEmpty,
-      ),
-    );
-    if (proceed != true || !mounted) return;
-    final source = _seller == 'Terminal stock' ? 'terminal' : 'byahedor';
-    final byahedorId =
-        source == 'byahedor' ? _seller.replaceFirst('Byahedor — ', '') : null;
+    setState(() => _reviewing = true);
+    final proceed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+              title: const Text('Review transaction'),
+              content: SizedBox(
+                  width: 360,
+                  child: SingleChildScrollView(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text('Buyer: ${_buyer!.name}'),
+                        Text('Buyer ID: ${_buyer!.id}'),
+                        const SizedBox(height: 10),
+                        ...lines.map((line) => Padding(
+                            padding: const EdgeInsets.only(bottom: 7),
+                            child: Text(
+                                '${line.fish} — ${_number(line.quantity)} ${line.unit} × ${_peso(line.unitPrice)} = ${_peso(line.amount)}'))),
+                        const Divider(),
+                        _ReviewRow('SALE TOTAL', _peso(_amount), strong: true),
+                        _ReviewRow('PAYMENT TYPE',
+                            _paymentPlanLabel(_paymentPlan)),
+                        _ReviewRow(_plannedPaymentLabel(_paymentPlan),
+                            _peso(_plannedPaymentAtCashier)),
+                        _ReviewRow('Balance after planned payment',
+                            _peso(_amount - _plannedPaymentAtCashier),
+                            strong: true),
+                        const Text(
+                          'Plan is unconfirmed and is not saved in DAD payment records. The cashier verifies and records the actual payment.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF71817C)),
+                        ),
+                        if (matches.isNotEmpty) ...[
+                          const Padding(
+                            padding: EdgeInsets.only(top: 8),
+                            child: Text(
+                              'Possible duplicate: the same buyer and fish, quantity, unit, and price were recorded within the last 15 minutes. Check these receipts before saving:',
+                              style: TextStyle(color: Colors.deepOrange),
+                            ),
+                          ),
+                          ...matches.map((match) => Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text('• ${match.receiptNo}'),
+                              )),
+                        ],
+                      ]))),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Back')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Save transaction'))
+              ],
+            ));
+    if (!mounted) return;
+    setState(() => _reviewing = false);
+    if (proceed != true) return;
     final payloadKey = jsonEncode([
       widget.api.baseUrl,
       widget.api.listerId,
       _buyer!.id,
       _type.name,
-      _fish!.id,
-      _quantity,
-      _price,
-      source,
-      byahedorId
+      _fishLines
+          .map((line) => [line.fishId!, line.qty, line.unit!, line.unitPrice])
+          .toList(),
     ]);
     setState(() => _busy = true);
     try {
@@ -540,11 +695,13 @@ class _NewListingPageState extends State<NewListingPage> {
         clientTransactionId: retryId,
         buyerId: _buyer!.id,
         saleType: _type.name,
-        fishItemId: _fish!.id,
-        quantity: _quantity,
-        unitPrice: _price,
-        sellerSource: source,
-        byahedorId: byahedorId,
+        items: _fishLines
+            .map((line) => ListingItemInput(
+                fishItemId: line.fishId!,
+                quantity: line.qty,
+                unit: line.unit!,
+                unitPrice: line.unitPrice))
+            .toList(),
       );
       if (!mounted) return;
       final Listing listing;
@@ -555,7 +712,8 @@ class _NewListingPageState extends State<NewListingPage> {
         if (matching.isEmpty)
           throw const MobileApiException(
               'Could not retrieve the confirmed receipt. Retry to reload it.');
-        listing = matching.first;
+        listing = matching.first.withBuyerPaymentIntent(
+            _paymentPlan, _plannedPaymentAtCashier);
       } else {
         listing = Listing(
           receiptNo: saved.receiptNumber,
@@ -566,16 +724,22 @@ class _NewListingPageState extends State<NewListingPage> {
             creditVerified: _buyer!.creditVerified,
           ),
           type: _type,
-          fish: _fish!.name,
-          quantity: _quantity,
-          unit: _unit,
-          unitPrice: _price,
-          seller: _seller,
+          fish: lines.map((line) => line.fish).join(', '),
+          quantity: lines.fold(0, (sum, line) => sum + line.quantity),
+          unit: lines.map((line) => line.unit).toSet().length == 1
+              ? lines.first.unit
+              : 'mixed',
+          unitPrice: 0,
+          seller: 'Terminal stock',
           createdAt: saved.savedAt,
+          lines: lines,
+          paymentPlan: _paymentPlan,
+          plannedPaymentAtCashier: _plannedPaymentAtCashier,
           demo: false,
         );
       }
       if (!mounted) return;
+      _resetFormForNextListing();
       widget.onSaved(listing);
       try {
         await deviceServices.invokeMethod<void>(
@@ -664,13 +828,6 @@ class _NewListingPageState extends State<NewListingPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const _FieldLabel('SALE TYPE'),
-                  const SizedBox(height: 8),
-                  _SaleTypeToggle(
-                    value: _type,
-                    onChanged: (value) => setState(() => _type = value),
-                  ),
-                  const SizedBox(height: 20),
                   const _FieldLabel('BUYER'),
                   const SizedBox(height: 8),
                   InkWell(
@@ -754,8 +911,8 @@ class _NewListingPageState extends State<NewListingPage> {
                         Expanded(
                           child: Text(
                             _buyer!.creditVerified
-                                ? 'Buyer identity selected · credit eligibility verified'
-                                : 'Buyer identity selected · credit eligibility not verified',
+                                ? 'Buyer selected · credit record verified; cashier records payment'
+                                : 'Buyer selected · cashier must verify before accepting credit',
                             style: const TextStyle(
                               fontSize: 11,
                               color: Color(0xFF65736F),
@@ -766,115 +923,253 @@ class _NewListingPageState extends State<NewListingPage> {
                     ),
                   ],
                   const SizedBox(height: 20),
-                  const _FieldLabel('FISH ITEM'),
+                  const _FieldLabel('FISH ITEMS IN THIS TRANSACTION'),
                   const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    initialValue: _fish?.id,
-                    key: ValueKey(
-                      widget.fishItems.map((item) => item.id).join(','),
-                    ),
+                  ..._fishLines.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final line = entry.value;
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      color: Colors.white,
+                      child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(children: [
+                                  Text('Fish ${index + 1}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                  const Spacer(),
+                                  if (_fishLines.length > 1)
+                                    IconButton(
+                                        onPressed: () => setState(() {
+                                              _fishLines
+                                                  .removeAt(index)
+                                                  .dispose();
+                                            }),
+                                        icon: const Icon(Icons.delete_outline),
+                                        tooltip: 'Remove fish line')
+                                ]),
+                                DropdownButtonFormField<String>(
+                                  initialValue: widget.fishItems
+                                      .where((fish) => fish.id == line.fishId)
+                                      .firstOrNull
+                                      ?.id,
+                                  key: ValueKey(
+                                      '${_formRevision}_${index}_${widget.fishItems.map((item) => item.id).join(',')}'),
+                                  decoration: const InputDecoration(
+                                      labelText: 'Fish',
+                                      prefixIcon:
+                                          Icon(Icons.set_meal_outlined)),
+                                  items: widget.fishItems
+                                      .toSet()
+                                      .map((fish) => DropdownMenuItem(
+                                          value: fish.id, child: Text(fish.name)))
+                                      .toList(),
+                                  validator: (value) =>
+                                      value == null ? 'Choose a fish' : null,
+                                  onChanged: (value) =>
+                                       setState(() => line.fishId = value),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                          child: TextFormField(
+                                              controller: line.quantity,
+                                              keyboardType: const TextInputType
+                                                  .numberWithOptions(
+                                                  decimal: true),
+                                              onChanged: (_) => setState(() {}),
+                                              decoration: const InputDecoration(
+                                                  labelText: 'Quantity'),
+                                              validator: (value) {
+                                                final n = double.tryParse(
+                                                    value ?? '');
+                                                if (n == null ||
+                                                    !n.isFinite ||
+                                                    n <= 0) {
+                                                  return 'Enter quantity';
+                                                }
+                                                return double.parse(
+                                                            n.toStringAsFixed(
+                                                                3)) !=
+                                                        n
+                                                    ? 'Use up to 3 decimal places'
+                                                    : null;
+                                              })),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                          child:
+                                              DropdownButtonFormField<String>(
+                                                  initialValue: line.unit,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                          labelText: 'Unit'),
+                                                  items: const [
+                                                    DropdownMenuItem(
+                                                        value: 'kg',
+                                                        child:
+                                                            Text('Kilo (kg)')),
+                                                    DropdownMenuItem(
+                                                        value: 'tub',
+                                                        child: Text('Tub')),
+                                                    DropdownMenuItem(
+                                                        value: 'banyera',
+                                                        child: Text('Banyera'))
+                                                  ],
+                                                  validator: (value) => value ==
+                                                          null
+                                                      ? 'Choose a unit'
+                                                      : null,
+                                                  onChanged: (value) =>
+                                                      setState(() => line.unit =
+                                                          value))),
+                                    ]),
+                                const SizedBox(height: 8),
+                                TextFormField(
+                                    controller: line.price,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                            decimal: true),
+                                    onChanged: (_) => setState(() {}),
+                                    decoration: const InputDecoration(
+                                        labelText: 'Price per selected unit',
+                                        prefixText: '₱ '),
+                                    validator: (value) {
+                                      final n = double.tryParse(value ?? '');
+                                      if (n == null || !n.isFinite || n <= 0)
+                                        return 'Enter a price';
+                                      return double.parse(
+                                                  n.toStringAsFixed(2)) !=
+                                              n
+                                          ? 'Use up to 2 decimal places'
+                                          : null;
+                                    }),
+                                Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                        'Line total: ${_peso(line.qty * line.unitPrice)}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w600))),
+                              ])),
+                    );
+                  }),
+                  OutlinedButton.icon(
+                      onPressed: () =>
+                          setState(() => _fishLines.add(_FishDraft())),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add another fish')),
+                  const SizedBox(height: 12),
+                  _AmountPreview(amount: _amount, unit: 'transaction total'),
+                  const SizedBox(height: 12),
+                  const _FieldLabel('PAYMENT TYPE'),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<PaymentPlan>(
+                    initialValue: _paymentPlan,
+                    key: ValueKey('payment-type-${_buyer?.id ?? 'none'}'),
                     decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.set_meal_outlined),
+                      labelText: 'Payment Type',
+                      prefixIcon: Icon(Icons.payments_outlined),
                     ),
-                    items: widget.fishItems
-                        .map(
-                          (fish) => DropdownMenuItem(
-                              value: fish.id, child: Text(fish.name)),
-                        )
-                        .toList(),
-                    onChanged: (value) => setState(() => _fishId = value),
+                    items: _buyer?.creditVerified == true
+                        ? const [
+                            DropdownMenuItem(
+                              value: PaymentPlan.cash,
+                              child: Text('Cash · full amount'),
+                            ),
+                            DropdownMenuItem(
+                              value: PaymentPlan.credit,
+                              child: Text('In credit · full balance'),
+                            ),
+                            DropdownMenuItem(
+                              value: PaymentPlan.partialCredit,
+                              child: Text('Partial payment + remaining balance'),
+                            ),
+                          ]
+                        : const [
+                            DropdownMenuItem(
+                              value: PaymentPlan.cash,
+                              child: Text('Cash · full amount'),
+                            ),
+                          ],
+                    onChanged: _buyer?.creditVerified != true
+                        ? null
+                        : (value) => setState(() {
+                              _paymentPlan = value ?? PaymentPlan.cash;
+                              if (_paymentPlan != PaymentPlan.partialCredit) {
+                                _plannedPaidNowController.clear();
+                              }
+                            }),
                   ),
-                  const SizedBox(height: 20),
-                  const _FieldLabel('QUANTITY AND PRICE'),
-                  const SizedBox(height: 8),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _quantityController,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          onChanged: (_) => setState(() {}),
-                          decoration: InputDecoration(
-                            labelText: 'Quantity',
-                            suffixText: _unit,
-                            prefixIcon: const Icon(Icons.scale_outlined),
-                          ),
-                          validator: (value) {
-                            final n = double.tryParse(value ?? '');
-                            return n == null || !n.isFinite || n <= 0
-                                ? 'Enter a valid quantity'
-                                : null;
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _priceController,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Price / unit',
-                            prefixText: '₱ ',
-                            prefixIcon: Icon(Icons.payments_outlined),
-                          ),
-                          validator: (value) {
-                            final n = double.tryParse(value ?? '');
-                            if (n == null || !n.isFinite || n <= 0)
-                              return 'Enter a price';
-                            return double.parse(n.toStringAsFixed(2)) != n
-                                ? 'Use up to 2 decimal places'
-                                : null;
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 13),
-                  _AmountPreview(amount: _amount, unit: _unit),
-                  const SizedBox(height: 20),
-                  const _FieldLabel('SELLER SOURCE'),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    initialValue: _seller,
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.storefront_outlined),
+                  const SizedBox(height: 4),
+                  Text(
+                    _buyer == null
+                        ? 'Select a buyer first.'
+                        : !_buyer!.creditVerified
+                            ? 'Buyer is not verified for credit. Payment type is locked to full cash.'
+                            : 'Credit is available for this buyer; the cashier still confirms and records payment.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _buyer != null && !_buyer!.creditVerified
+                          ? const Color(0xFF9B6E1E)
+                          : const Color(0xFF71817C),
                     ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'Terminal stock',
-                        child: Text('Terminal stock'),
+                  ),
+                  if (_paymentPlan == PaymentPlan.partialCredit) ...[
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _plannedPaidNowController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Partial payment amount',
+                        prefixText: '₱ ',
                       ),
-                      DropdownMenuItem(
-                        value: 'Byahedor — Mila Santos',
-                        child: Text('Byahedor — Mila Santos'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Byahedor — Jun Reyes',
-                        child: Text('Byahedor — Jun Reyes'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Byahedor — Nena Flores',
-                        child: Text('Byahedor — Nena Flores'),
-                      ),
-                    ],
-                    onChanged: (value) =>
-                        setState(() => _seller = value ?? 'Terminal stock'),
+                      validator: (value) {
+                        if (_paymentPlan != PaymentPlan.partialCredit) {
+                          return null;
+                        }
+                        final amount = double.tryParse(value ?? '');
+                        if (amount == null || !amount.isFinite || amount <= 0) {
+                          return 'Enter an amount greater than zero';
+                        }
+                        if (amount >= _amount) {
+                          return 'Amount must be less than the transaction total';
+                        }
+                        if (double.parse(amount.toStringAsFixed(2)) != amount) {
+                          return 'Use up to 2 decimal places';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Sale total: ${_peso(_amount)}\n'
+                      'Partial payment: ${_peso(_plannedPaymentAtCashier)}\n'
+                      'Remaining balance: ${_peso(_amount - _plannedPaymentAtCashier)}',
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  _InfoCard(
+                    icon: Icons.info_outline_rounded,
+                    text: 'This is the buyer’s stated payment plan only. It is not saved in DAD payment records; the cashier confirms the actual amount and records the payment.',
                   ),
                   const SizedBox(height: 12),
                   const _InfoCard(
                     icon: Icons.info_outline_rounded,
                     text:
-                        'Payment is handled by the cashier. The buyer takes this receipt to the cashier for cash or credit recording.',
+                        'The lister records the sale only. The buyer takes the receipt to the cashier, who confirms and records payment.',
                   ),
                   const SizedBox(height: 23),
                   FilledButton.icon(
-                    onPressed: _busy ||
+                    onPressed: _busy || _reviewing ||
                             widget.catalogBusy ||
                             widget.catalogError != null
                         ? null
@@ -889,7 +1184,11 @@ class _NewListingPageState extends State<NewListingPage> {
                             ),
                           )
                         : const Icon(Icons.fact_check_outlined),
-                    label: Text(_busy ? 'Submitting…' : 'Review listing'),
+                    label: Text(_busy
+                        ? 'Submitting…'
+                        : _reviewing
+                            ? 'Reviewing…'
+                            : 'Review listing'),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(56),
                       shape: RoundedRectangleBorder(
@@ -986,8 +1285,10 @@ void _showRecord(BuildContext context, Listing listing) {
 }
 
 class AccountPage extends StatelessWidget {
-  const AccountPage({super.key, required this.connectionStatus});
+  const AccountPage(
+      {super.key, required this.connectionStatus, required this.listings});
   final String connectionStatus;
+  final List<Listing> listings;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -1023,7 +1324,7 @@ class AccountPage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Jay Lister',
+                        'Terminal Lister',
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
@@ -1032,7 +1333,7 @@ class AccountPage extends StatelessWidget {
                       ),
                       SizedBox(height: 4),
                       Text(
-                        'Lister · Bagontaas terminal',
+                        'Lister · Bagontaas Fish Landing Terminal',
                         style:
                             TextStyle(color: Color(0xFF71817C), fontSize: 13),
                       ),
@@ -1043,43 +1344,73 @@ class AccountPage extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 15),
-          const _InfoCard(
-            icon: Icons.cloud_done_outlined,
-            text:
-                'Listings need an internet connection. Offline entry is disabled to prevent unconfirmed sales from appearing saved.',
-          ),
-          const SizedBox(height: 12),
-          const _InfoCard(
-            icon: Icons.lock_outline_rounded,
-            text:
-                'A saved listing is read-only for listers. Submit a correction request; an administrator reviews and audits approved changes.',
-          ),
+          const SizedBox(height: 18),
+          const _SectionTitle(
+              title: 'Today at a glance', subtitle: 'Listings saved today'),
+          const SizedBox(height: 11),
+          Builder(builder: (context) {
+            final today = listings
+                .where((item) =>
+                    item.createdAt.year == DateTime.now().year &&
+                    item.createdAt.month == DateTime.now().month &&
+                    item.createdAt.day == DateTime.now().day)
+                .toList();
+            final total =
+                today.fold<double>(0, (sum, item) => sum + item.amount);
+            return Row(children: [
+              Expanded(
+                  child: _ListerStat(
+                      label: 'Listings today',
+                      value: '${today.length}',
+                      icon: Icons.receipt_long_outlined)),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: _ListerStat(
+                      label: 'Sales recorded',
+                      value: _peso(total),
+                      icon: Icons.payments_outlined))
+            ]);
+          }),
           const SizedBox(height: 20),
           const _SectionTitle(
-            title: 'Integration status',
-            subtitle: 'Current build setup',
-          ),
-          const SizedBox(height: 11),
-          _SettingRow(
-            icon: Icons.phone_android_rounded,
-            title: 'Android app',
-            value: 'Flutter · Dart',
-          ),
-          _SettingRow(
-            icon: Icons.api_rounded,
-            title: 'Transport',
-            value: 'HTTP · JSON · local demo',
-          ),
-          _SettingRow(
-            icon: Icons.storage_rounded,
-            title: 'Test backend',
-            value: 'C# API · SQLite database',
-          ),
-          const SizedBox(height: 13),
+              title: 'Recent activity',
+              subtitle: 'Your latest recorded transactions'),
+          const SizedBox(height: 10),
+          if (listings.isEmpty)
+            const _EmptyState(
+                icon: Icons.receipt_long_outlined,
+                title: 'No listings yet',
+                detail: 'Transactions you record will appear here.')
+          else
+            ...listings
+                .take(5)
+                .map((listing) => _ListingTile(listing: listing)),
+          const SizedBox(height: 14),
           _DemoStrip(text: connectionStatus),
         ],
       );
+}
+
+class _ListerStat extends StatelessWidget {
+  const _ListerStat(
+      {required this.label, required this.value, required this.icon});
+  final String label;
+  final String value;
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) => Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+          color: Colors.white, borderRadius: BorderRadius.circular(18)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: sea),
+        const SizedBox(height: 10),
+        Text(value,
+            style: const TextStyle(
+                fontSize: 19, fontWeight: FontWeight.w700, color: ink)),
+        Text(label,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF71817C)))
+      ]));
 }
 
 class _BuyerPicker extends StatefulWidget {
@@ -1096,98 +1427,124 @@ class _BuyerPickerState extends State<_BuyerPicker> {
 
   @override
   Widget build(BuildContext context) {
+    final viewInsets = MediaQuery.viewInsetsOf(context);
+    final availableHeight = MediaQuery.sizeOf(context).height -
+        viewInsets.bottom -
+        MediaQuery.paddingOf(context).top -
+        24;
+    final sheetMaxHeight = availableHeight.clamp(0.0, 560.0).toDouble();
+    final normalizedQuery = query.trim().toLowerCase();
     final filtered = widget.buyers
         .where(
           (buyer) =>
-              buyer.name.toLowerCase().contains(query.toLowerCase()) ||
-              buyer.id.toLowerCase().contains(query.toLowerCase()),
+              buyer.name.toLowerCase().contains(normalizedQuery) ||
+              buyer.id.toLowerCase().contains(normalizedQuery) ||
+              buyer.address.toLowerCase().contains(normalizedQuery),
         )
         .toList();
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          12,
-          20,
-          MediaQuery.of(context).viewInsets.bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFD4DEDA),
-                  borderRadius: BorderRadius.circular(4),
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: viewInsets.bottom),
+      child: SafeArea(
+        top: true,
+        bottom: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: sheetMaxHeight),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.max,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD4DEDA),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'Choose the buyer',
-              style: TextStyle(
-                fontSize: 21,
-                fontWeight: FontWeight.w700,
-                color: ink,
-              ),
-            ),
-            const SizedBox(height: 5),
-            const Text(
-              'Confirm the name before recording the sale.',
-              style: TextStyle(fontSize: 13, color: Color(0xFF71817C)),
-            ),
-            const SizedBox(height: 15),
-            TextField(
-              autofocus: true,
-              onChanged: (value) => setState(() => query = value),
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search_rounded),
-                hintText: 'Name or buyer ID',
-              ),
-            ),
-            const SizedBox(height: 10),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 350),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: filtered.length,
-                itemBuilder: (context, index) {
-                  final buyer = filtered[index];
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      backgroundColor: const Color(0xFFDCEFEB),
-                      child: Text(
-                        buyer.name.substring(0, 1),
-                        style: const TextStyle(
-                          color: sea,
-                          fontWeight: FontWeight.bold,
+                const SizedBox(height: 20),
+                const Text(
+                  'Choose the buyer',
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                const Text(
+                  'Confirm the name before recording the sale.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF71817C)),
+                ),
+                const SizedBox(height: 15),
+                TextField(
+                  onChanged: (value) => setState(() => query = value),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search_rounded),
+                    hintText: 'Name or buyer ID',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: filtered.isEmpty
+                      ? Center(
+                          child: Text(
+                            normalizedQuery.isEmpty
+                                ? 'No buyers are available. Refresh the buyer list and try again.'
+                                : 'No buyer matches “$query”. Check the spelling or buyer ID.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: Color(0xFF71817C), height: 1.4),
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: filtered.length,
+                          itemBuilder: (context, index) {
+                            final buyer = filtered[index];
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                backgroundColor: const Color(0xFFDCEFEB),
+                                child: Text(
+                                  buyer.name.trim().isEmpty
+                                      ? '?'
+                                      : buyer.name.trim().substring(0, 1),
+                                  style: const TextStyle(
+                                    color: sea,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              title: Text(
+                                buyer.name,
+                                style:
+                                    const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              isThreeLine: true,
+                              subtitle: Text(
+                                '${buyer.id}${buyer.address.isEmpty ? '' : ' · ${buyer.address}'}\n'
+                                'Credit record: ${buyer.creditVerified ? 'verified' : 'not verified'} · cashier confirms each payment',
+                              ),
+                              trailing: buyer.creditVerified
+                                  ? const Icon(
+                                      Icons.verified_rounded,
+                                      color: sea,
+                                      size: 20,
+                                    )
+                                  : null,
+                              onTap: () => Navigator.pop(context, buyer),
+                            );
+                          },
                         ),
-                      ),
-                    ),
-                    title: Text(
-                      buyer.name,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      '${buyer.id}${buyer.address.isEmpty ? '' : ' · ${buyer.address}'}',
-                    ),
-                    trailing: buyer.creditVerified
-                        ? const Icon(
-                            Icons.verified_rounded,
-                            color: sea,
-                            size: 20,
-                          )
-                        : null,
-                    onTap: () => Navigator.pop(context, buyer),
-                  );
-                },
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -1386,23 +1743,27 @@ class _ReceiptSheet extends StatelessWidget {
                     const Divider(height: 25),
                     _ReviewRow('Receipt no.', listing.receiptNo),
                     _ReviewRow('Buyer', listing.buyer.name),
-                    _ReviewRow(
-                      'Sale type',
-                      listing.type == SaleType.wholesale
-                          ? 'Wholesale'
-                          : 'Retail',
-                    ),
-                    _ReviewRow('Item', listing.fish),
-                    _ReviewRow(
-                      'Quantity',
-                      '${_number(listing.quantity)} ${listing.unit}',
-                    ),
-                    _ReviewRow(
-                        'Price / ${listing.unit}', _peso(listing.unitPrice)),
-                    _ReviewRow('Seller', listing.seller),
+                    _ReviewRow('Buyer ID', listing.buyer.id),
+                    ..._listingReceiptRows(listing),
                     const Divider(height: 19),
-                    _ReviewRow('AMOUNT DUE', _peso(listing.amount),
+                    _ReviewRow('SALE TOTAL', _peso(listing.amount),
                         strong: true),
+                    if (listing.paymentPlan != null &&
+                        listing.plannedPaymentAtCashier != null) ...[
+                      _ReviewRow('Payment Type',
+                          _paymentPlanLabel(listing.paymentPlan!)),
+                      _ReviewRow(_plannedPaymentLabel(listing.paymentPlan!),
+                          _peso(listing.plannedPaymentAtCashier!)),
+                      _ReviewRow('Remaining balance (unconfirmed)',
+                          _peso(listing.amount - listing.plannedPaymentAtCashier!),
+                          strong: true),
+                    ],
+                    const SizedBox(height: 5),
+                    const Text(
+                      'Payment plan is not saved in DAD. Cashier must verify and record actual payment.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 10, color: Color(0xFF71817C)),
+                    ),
                     const SizedBox(height: 12),
                     const Center(
                       child: Text(
@@ -1475,18 +1836,23 @@ class _RecordDetail extends StatelessWidget {
               _ReviewRow('Receipt', listing.receiptNo),
               _ReviewRow('Buyer', listing.buyer.name),
               _ReviewRow('Buyer ID', listing.buyer.id),
-              _ReviewRow(
-                'Sale',
-                listing.type == SaleType.wholesale ? 'Wholesale' : 'Retail',
-              ),
-              _ReviewRow('Fish', listing.fish),
-              _ReviewRow(
-                'Quantity',
-                '${_number(listing.quantity)} ${listing.unit}',
-              ),
-              _ReviewRow('Price / ${listing.unit}', _peso(listing.unitPrice)),
-              _ReviewRow('Total', _peso(listing.amount), strong: true),
-              _ReviewRow('Seller source', listing.seller),
+              ..._listingReceiptRows(listing),
+              _ReviewRow('Sale total', _peso(listing.amount), strong: true),
+              if (listing.paymentPlan != null &&
+                  listing.plannedPaymentAtCashier != null) ...[
+                _ReviewRow('Payment Type',
+                    _paymentPlanLabel(listing.paymentPlan!)),
+                _ReviewRow(_plannedPaymentLabel(listing.paymentPlan!),
+                    _peso(listing.plannedPaymentAtCashier!)),
+                _ReviewRow('Remaining balance (unconfirmed)',
+                    _peso(listing.amount - listing.plannedPaymentAtCashier!),
+                    strong: true),
+              ] else ...[
+                const _WarningCard(
+                  text:
+                      'Payment details are not included in DAD listing history. Check the cashier’s payment record.',
+                ),
+              ],
               _ReviewRow('Saved', _timeLabel(listing.createdAt)),
               const SizedBox(height: 14),
               const _WarningCard(
@@ -1519,14 +1885,26 @@ Future<void> _printListing(BuildContext context, Listing listing) async {
   final lines = [
     'CITY FISH LANDING TERMINAL',
     listing.receiptNo,
-    listing.createdAt.toLocal().toString(),
-    'Buyer: ${listing.buyer.name} (${listing.buyer.id})',
-    '${listing.type.name} · ${listing.fish}',
-    '${_number(listing.quantity)} ${listing.unit} × ${_peso(listing.unitPrice)}',
-    'Source: ${listing.seller}',
-    'Amount due: ${_peso(listing.amount)}',
-    'Present this receipt to the cashier.',
-    'Classroom demo receipt',
+    _timeLabel(listing.createdAt),
+    'Buyer: ${listing.buyer.name}',
+    'Buyer ID: ${listing.buyer.id}',
+    if (listing.paymentPlan != null &&
+        listing.plannedPaymentAtCashier != null) ...[
+      'Payment Type: ${_paymentPlanLabel(listing.paymentPlan!)}',
+      'Sale total: ${_peso(listing.amount)}',
+      '${_plannedPaymentLabel(listing.paymentPlan!)}: ${_peso(listing.plannedPaymentAtCashier!)}',
+      'Remaining balance (unconfirmed): ${_peso(listing.amount - listing.plannedPaymentAtCashier!)}',
+      'UNCONFIRMED: not saved to DAD payment records',
+      'Cashier verifies and records actual payment',
+    ],
+    '------------------------------',
+    ..._listingLines(listing).expand((item) => [
+          item.fish,
+          '${_number(item.quantity)} ${item.unit} x ${_peso(item.unitPrice)}   ${_peso(item.amount)}',
+        ]),
+    '------------------------------',
+    'TOTAL: ${_peso(listing.amount)}',
+    'Present to cashier',
   ];
   try {
     await deviceServices.invokeMethod<void>(
@@ -1538,8 +1916,40 @@ Future<void> _printListing(BuildContext context, Listing listing) async {
   }
 }
 
+bool _sameFishLines(Listing listing, List<ListingLine> proposed) {
+  String signature(ListingLine line) =>
+      '${line.fish.trim().toLowerCase()}|'
+      '${line.quantity.toStringAsFixed(3)}|'
+      '${line.unit.trim().toLowerCase()}|'
+      '${line.unitPrice.toStringAsFixed(2)}';
+
+  final saved = _listingLines(listing).map(signature).toList()..sort();
+  final current = proposed.map(signature).toList()..sort();
+  if (saved.length != current.length) return false;
+  for (var index = 0; index < saved.length; index++) {
+    if (saved[index] != current[index]) return false;
+  }
+  return true;
+}
+
+List<ListingLine> _listingLines(Listing listing) => listing.lines.isNotEmpty
+    ? listing.lines
+    : [
+        ListingLine(
+            fish: listing.fish,
+            quantity: listing.quantity,
+            unit: listing.unit,
+            unitPrice: listing.unitPrice)
+      ];
+
+List<Widget> _listingReceiptRows(Listing listing) => [
+      ..._listingLines(listing).map((line) => _ReviewRow(
+          '${line.fish} · ${_number(line.quantity)} ${line.unit} × ${_peso(line.unitPrice)}',
+          _peso(line.amount))),
+    ];
+
 Future<void> _requestCorrection(BuildContext context, Listing listing) async {
-  var field = 'quantity';
+  var field = listing.lines.length > 1 ? 'buyer_id' : 'quantity';
   var replacement = '';
   var reason = '';
   final send = await showDialog<bool>(
@@ -1552,15 +1962,17 @@ Future<void> _requestCorrection(BuildContext context, Listing listing) async {
                 Text(listing.receiptNo),
                 DropdownButtonFormField<String>(
                     initialValue: field,
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'quantity', child: Text('Quantity')),
-                      DropdownMenuItem(
-                          value: 'unit_price', child: Text('Unit price')),
-                      DropdownMenuItem(
+                    items: [
+                      if (listing.lines.length <= 1) ...const [
+                        DropdownMenuItem(
+                            value: 'quantity', child: Text('Quantity')),
+                        DropdownMenuItem(
+                            value: 'unit_price', child: Text('Unit price')),
+                        DropdownMenuItem(
+                            value: 'fish_item_id', child: Text('Fish item ID')),
+                      ],
+                      const DropdownMenuItem(
                           value: 'buyer_id', child: Text('Buyer ID')),
-                      DropdownMenuItem(
-                          value: 'fish_item_id', child: Text('Fish item ID')),
                     ],
                     onChanged: (v) => update(() {
                           field = v!;
@@ -2139,6 +2551,22 @@ class _ListingTile extends StatelessWidget {
                           color: Color(0xFF87938F),
                         ),
                       ),
+                      if (listing.paymentPlan != null &&
+                          listing.plannedPaymentAtCashier != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Sale ${_peso(listing.amount)} · '
+                          '${_plannedPaymentLabel(listing.paymentPlan!)} '
+                          '${_peso(listing.plannedPaymentAtCashier!)} · '
+                          'balance ${_peso(listing.amount - listing.plannedPaymentAtCashier!)} (unconfirmed)',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF71817C),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2147,12 +2575,23 @@ class _ListingTile extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      _peso(listing.amount),
+                      _peso(listing.paymentPlan != null &&
+                              listing.plannedPaymentAtCashier != null
+                          ? listing.amount - listing.plannedPaymentAtCashier!
+                          : listing.amount),
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
                         color: ink,
                       ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      listing.paymentPlan == null
+                          ? 'Sale total'
+                          : 'Plan balance',
+                      style: const TextStyle(
+                          fontSize: 9, color: Color(0xFF71817C)),
                     ),
                     const SizedBox(height: 6),
                     const _SavedPill(),

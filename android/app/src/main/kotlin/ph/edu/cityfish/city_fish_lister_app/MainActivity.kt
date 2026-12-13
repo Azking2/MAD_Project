@@ -42,7 +42,12 @@ class MainActivity : FlutterActivity() {
                         val title = requireNotNull(call.argument<String>("title"))
                         val lines = requireNotNull(call.argument<List<String>>("lines"))
                         val manager = getSystemService(Context.PRINT_SERVICE) as PrintManager
-                        manager.print(title, ReceiptDocument(this, title, lines), null)
+                        val receiptHeight = (lines.size * 320 + 500).coerceAtLeast(2000).coerceAtMost(14000)
+                        val attributes = PrintAttributes.Builder()
+                            .setMediaSize(PrintAttributes.MediaSize("LISTLINK_RECEIPT_80MM", "Receipt (80 mm)", 3150, receiptHeight))
+                            .setMinMargins(PrintAttributes.Margins(120, 120, 120, 120))
+                            .build()
+                        manager.print(title, ReceiptDocument(this, title, lines), attributes)
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -52,6 +57,7 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
 }
 
 private class ReceiptDocument(val context: Context, val title: String, val lines: List<String>) : PrintDocumentAdapter() {
@@ -73,12 +79,13 @@ private class ReceiptDocument(val context: Context, val title: String, val lines
             try {
                 val page = document.startPage(0)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f }
-                var y = 18f
+                val left = document.pageContentRect.left.toFloat()
+                var y = document.pageContentRect.top.toFloat() + 16f
                 for (line in lines) {
                     paint.textSize = 12f
                     val width = paint.measureText(line)
                     if (width > document.pageContentRect.width()) paint.textSize *= document.pageContentRect.width() / width
-                    page.canvas.drawText(line, 0f, y, paint)
+                    page.canvas.drawText(line, left, y, paint)
                     y += 18f
                 }
                 document.finishPage(page)
