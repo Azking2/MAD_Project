@@ -30,6 +30,7 @@ class _ListerSignInGateState extends State<ListerSignInGate> {
   ListerAccount _chosen = _accounts.first;
   final _pin = TextEditingController();
   String? _error;
+  bool _signingIn = false;
 
   @override
   void dispose() {
@@ -37,8 +38,17 @@ class _ListerSignInGateState extends State<ListerSignInGate> {
     super.dispose();
   }
 
-  void _signIn() {
+  Future<void> _signIn() async {
+    if (_signingIn) return;
+    setState(() => _signingIn = true);
+
+    // This is local demo PIN validation; keep the progress affordance visible
+    // long enough to notice without adding a noticeable wait.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (!mounted) return;
+
     setState(() {
+      _signingIn = false;
       if (_pin.text.trim() == _chosen.pin) {
         _signedIn = _chosen;
         _error = null;
@@ -79,11 +89,13 @@ class _ListerSignInGateState extends State<ListerSignInGate> {
                             child: Text(account.name),
                           ))
                       .toList(),
-                  onChanged: (account) => setState(() {
-                    _chosen = account!;
-                    _pin.clear();
-                    _error = null;
-                  }),
+                  onChanged: _signingIn
+                      ? null
+                      : (account) => setState(() {
+                            _chosen = account!;
+                            _pin.clear();
+                            _error = null;
+                          }),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -91,12 +103,29 @@ class _ListerSignInGateState extends State<ListerSignInGate> {
                   decoration:
                       InputDecoration(labelText: 'PIN', errorText: _error),
                   obscureText: true,
+                  enabled: !_signingIn,
                   keyboardType: TextInputType.number,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _signIn(),
                 ),
                 const SizedBox(height: 16),
-                FilledButton(onPressed: _signIn, child: const Text('Sign in')),
+                FilledButton(
+                  onPressed: _signingIn ? null : _signIn,
+                  child: _signingIn
+                      ? const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(width: 10),
+                            Text('Signing in…'),
+                          ],
+                        )
+                      : const Text('Sign in'),
+                ),
               ],
             ),
           ),

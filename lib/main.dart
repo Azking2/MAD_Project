@@ -495,7 +495,6 @@ class HomePage extends StatelessWidget {
                 subtitle: 'Confirmed by the DAD desktop database',
               ),
             ),
-            TextButton(onPressed: onNew, child: const Text('New sale')),
           ],
         ),
         const SizedBox(height: 6),
@@ -560,6 +559,9 @@ class _NewListingPageState extends State<NewListingPage> {
   int _formRevision = 0;
   bool _busy = false;
   bool _reviewing = false;
+  bool _hasAttemptedSave = false;
+  DateTime? _savingStartedAt;
+  bool _savingDialogOpen = false;
 
   @override
   void dispose() {
@@ -593,6 +595,7 @@ class _NewListingPageState extends State<NewListingPage> {
       _buyer = null;
       _paymentPlan = PaymentPlan.cash;
       _plannedPaidNowController.clear();
+      _hasAttemptedSave = false;
       _formRevision++;
     });
   }
@@ -626,7 +629,12 @@ class _NewListingPageState extends State<NewListingPage> {
 
   Future<void> _reviewAndSave() async {
     if (_busy || _reviewing) return;
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      if (!_hasAttemptedSave) {
+        setState(() => _hasAttemptedSave = true);
+      }
+      return;
+    }
     if (_buyer == null ||
         _fishLines.any((line) =>
             line.fishId == null ||
@@ -730,6 +738,7 @@ class _NewListingPageState extends State<NewListingPage> {
           .toList(),
     ]);
     setState(() => _busy = true);
+    _showSavingDialog();
     try {
       final retryId = await deviceServices
           .invokeMethod<String>('reserve', {'payload': payloadKey});
@@ -801,20 +810,29 @@ class _NewListingPageState extends State<NewListingPage> {
               'Saved on the cashier. Retry confirmation will reuse this receipt.');
       }
       if (!mounted) return;
+      await _dismissSavingDialog();
+      if (!mounted) return;
       setState(() => _busy = false);
       _showReceipt(listing);
     } on PlatformException catch (error) {
+      await _dismissSavingDialog();
       if (mounted) {
         setState(() => _busy = false);
         _toast(
             error.message ?? 'Device storage unavailable. Retry the listing.');
       }
     } on MobileApiException catch (error) {
+      await _dismissSavingDialog();
       if (!mounted) return;
       setState(() => _busy = false);
       _toast(
         'Not confirmed by DAD. Your listing was not marked saved. ${error.message}',
       );
+    } catch (error) {
+      await _dismissSavingDialog();
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _toast('Could not save the listing. Try again. $error');
     }
   }
 
@@ -834,6 +852,53 @@ class _NewListingPageState extends State<NewListingPage> {
   void _toast(String message) => ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
       );
+
+  void _showSavingDialog() {
+    _savingStartedAt = DateTime.now();
+    _savingDialogOpen = true;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Row(
+              children: [
+                const SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: CircularProgressIndicator(strokeWidth: 3),
+                ),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Text(
+                    'Saving listing to DAD…',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _dismissSavingDialog() async {
+    final startedAt = _savingStartedAt;
+    if (startedAt != null) {
+      const minimumVisible = Duration(milliseconds: 600);
+      final remaining = minimumVisible - DateTime.now().difference(startedAt);
+      if (remaining > Duration.zero) await Future<void>.delayed(remaining);
+    }
+    if (!mounted) return;
+    if (_savingDialogOpen) {
+      _savingDialogOpen = false;
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+    _savingStartedAt = null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -876,6 +941,9 @@ class _NewListingPageState extends State<NewListingPage> {
             absorbing: _busy,
             child: Form(
               key: _formKey,
+              autovalidateMode: _hasAttemptedSave
+                  ? AutovalidateMode.onUserInteraction
+                  : AutovalidateMode.disabled,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1114,6 +1182,8 @@ class _NewListingPageState extends State<NewListingPage> {
                   DropdownButtonFormField<PaymentPlan>(
                     initialValue: _paymentPlan,
                     key: ValueKey('payment-type-${_buyer?.id ?? 'none'}'),
+                    isExpanded: true,
+                    menuMaxHeight: 320,
                     decoration: const InputDecoration(
                       labelText: 'Payment Type',
                       prefixIcon: Icon(Icons.payments_outlined),
@@ -1122,22 +1192,30 @@ class _NewListingPageState extends State<NewListingPage> {
                         ? const [
                             DropdownMenuItem(
                               value: PaymentPlan.cash,
-                              child: Text('Cash · full amount'),
+                              child: Text('Cash · full amount',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis),
                             ),
                             DropdownMenuItem(
                               value: PaymentPlan.credit,
-                              child: Text('In credit · full balance'),
+                              child: Text('In credit · full balance',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis),
                             ),
                             DropdownMenuItem(
                               value: PaymentPlan.partialCredit,
-                              child:
-                                  Text('Partial payment + remaining balance'),
+                              child: Text(
+                                  'Partial payment + remaining balance',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis),
                             ),
                           ]
                         : const [
                             DropdownMenuItem(
                               value: PaymentPlan.cash,
-                              child: Text('Cash · full amount'),
+                              child: Text('Cash · full amount',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis),
                             ),
                           ],
                     onChanged: _buyer?.creditVerified != true
@@ -1228,7 +1306,7 @@ class _NewListingPageState extends State<NewListingPage> {
                           )
                         : const Icon(Icons.fact_check_outlined),
                     label: Text(_busy
-                        ? 'Submitting…'
+                        ? 'Saving listing…'
                         : _reviewing
                             ? 'Reviewing…'
                             : 'Review listing'),
