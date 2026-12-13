@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import 'api/mobile_api_client.dart';
+import 'lister_sign_in.dart';
+import 'transaction_amounts.dart';
 
 void main() => runApp(const FishLandingApp());
 
@@ -53,7 +55,9 @@ class FishLandingApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const ListerShell(),
+      home: ListerSignInGate(
+          buildSession: (account, signOut) =>
+              ListerShell(account: account, onSignOut: signOut)),
     );
   }
 }
@@ -61,6 +65,7 @@ class FishLandingApp extends StatelessWidget {
 const deviceServices = MethodChannel('listlink/device');
 
 enum SaleType { wholesale, retail, mixed }
+
 enum PaymentPlan { cash, credit, partialCredit }
 
 String _paymentPlanLabel(PaymentPlan plan) => switch (plan) {
@@ -79,12 +84,15 @@ class ListingLine {
       {required this.fish,
       required this.quantity,
       required this.unit,
-      required this.unitPrice});
+      required this.unitPrice,
+      this.id});
+  final int? id;
   final String fish;
   final double quantity;
   final String unit;
   final double unitPrice;
-  double get amount => quantity * unitPrice;
+  int get cents => lineCents(quantity, unitPrice);
+  double get amount => cents / 100;
 }
 
 class Buyer {
@@ -109,6 +117,8 @@ class Listing {
     this.lines = const [],
     this.paymentPlan,
     this.plannedPaymentAtCashier,
+    this.amountPaid,
+    this.creditApproved = false,
     this.demo = true,
   });
 
@@ -129,12 +139,22 @@ class Listing {
         lines: (row['items'] as List<dynamic>?)?.map((raw) {
               final item = raw as Map<String, dynamic>;
               return ListingLine(
+                  id: item['item_id'] as int?,
                   fish: requiredText(item, 'fish'),
                   quantity: (item['quantity'] as num).toDouble(),
                   unit: requiredText(item, 'unit'),
                   unitPrice: (item['unit_price'] as num).toDouble());
             }).toList() ??
             const [],
+        paymentPlan: switch (row['payment_plan']) {
+          'cash' => PaymentPlan.cash,
+          'credit' => PaymentPlan.credit,
+          'partial_credit' => PaymentPlan.partialCredit,
+          _ => null,
+        },
+        plannedPaymentAtCashier: (row['planned_cash'] as num?)?.toDouble(),
+        amountPaid: (row['amount_paid'] as num?)?.toDouble(),
+        creditApproved: row['credit_approved'] == true,
         demo: false,
       );
 
@@ -152,12 +172,21 @@ class Listing {
   // recording the actual payment in the cashier system.
   final PaymentPlan? paymentPlan;
   final double? plannedPaymentAtCashier;
+  final double? amountPaid;
+  final bool creditApproved;
   final bool demo;
   double get amount => lines.isEmpty
-      ? quantity * unitPrice
-      : lines.fold(0, (sum, line) => sum + line.amount);
+      ? lineCents(quantity, unitPrice) / 100
+      : lines.fold<int>(0, (sum, line) => sum + line.cents) / 100;
+  double? get plannedCash => switch (paymentPlan) {
+        PaymentPlan.cash => amount,
+        PaymentPlan.credit => 0,
+        PaymentPlan.partialCredit => plannedPaymentAtCashier,
+        null => null,
+      };
 
-  Listing withBuyerPaymentIntent(PaymentPlan plan, double plannedPayment) => Listing(
+  Listing withBuyerPaymentIntent(PaymentPlan plan, double plannedPayment) =>
+      Listing(
         receiptNo: receiptNo,
         buyer: buyer,
         type: type,
@@ -170,19 +199,25 @@ class Listing {
         lines: lines,
         paymentPlan: plan,
         plannedPaymentAtCashier: plannedPayment,
+        amountPaid: amountPaid,
+        creditApproved: creditApproved,
         demo: demo,
       );
 }
 
 class ListerShell extends StatefulWidget {
-  const ListerShell({super.key});
+  const ListerShell(
+      {super.key, required this.account, required this.onSignOut});
+  final ListerAccount account;
+  final VoidCallback onSignOut;
 
   @override
   State<ListerShell> createState() => _ListerShellState();
 }
 
 class _ListerShellState extends State<ListerShell> {
-  final MobileApiClient _api = MobileApiClient();
+  late final MobileApiClient _api =
+      MobileApiClient(listerId: widget.account.id);
   List<ApiBuyer> _buyers = const [];
   List<ApiFishItem> _fishItems = const [];
   bool _catalogBusy = false;
@@ -251,7 +286,7 @@ class _ListerShellState extends State<ListerShell> {
 
   Future<void> _openTab(int index) async {
     setState(() => _tab = index);
-    if (index == 1 && _api.isConfigured && !_catalogBusy) {
+    if ((index == 1 || index == 3) && _api.isConfigured && !_catalogBusy) {
       await _loadCatalogs();
       return;
     }
@@ -285,7 +320,8 @@ class _ListerShellState extends State<ListerShell> {
     final pages = [
       HomePage(
         listings: _listings,
-        onNew: () => setState(() => _tab = 1),
+        listerName: widget.account.name,
+        onNew: () => _openTab(1),
         connected: _catalogError == null && !_catalogBusy,
       ),
       NewListingPage(
@@ -298,8 +334,11 @@ class _ListerShellState extends State<ListerShell> {
         catalogBusy: _catalogBusy,
         onRefreshCatalog: _loadCatalogs,
       ),
-      RecordsPage(listings: _listings),
+      RecordsPage(listings: _listings, api: _api),
       AccountPage(
+          account: widget.account,
+          onSignOut: widget.onSignOut,
+          onRefresh: _catalogBusy ? null : _loadCatalogs,
           listings: _listings,
           connectionStatus: _catalogError ??
               (_catalogBusy
@@ -343,10 +382,12 @@ class HomePage extends StatelessWidget {
     super.key,
     required this.listings,
     required this.onNew,
+    required this.listerName,
     required this.connected,
   });
   final List<Listing> listings;
   final VoidCallback onNew;
+  final String listerName;
   final bool connected;
 
   @override
@@ -392,9 +433,9 @@ class HomePage extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 23),
-              const Text(
-                'Good morning, Jay',
-                style: TextStyle(
+              Text(
+                'Hello, $listerName',
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 23,
                   fontWeight: FontWeight.w700,
@@ -506,8 +547,8 @@ class _FishDraft {
     price.dispose();
   }
 
-  double get qty => double.tryParse(quantity.text) ?? 0;
-  double get unitPrice => double.tryParse(price.text) ?? 0;
+  double get qty => parseTransactionNumber(quantity.text, 3) ?? 0;
+  double get unitPrice => parseTransactionNumber(price.text, 2) ?? 0;
 }
 
 class _NewListingPageState extends State<NewListingPage> {
@@ -530,13 +571,15 @@ class _NewListingPageState extends State<NewListingPage> {
   }
 
   double get _amount =>
-      _fishLines.fold(0, (sum, line) => sum + line.qty * line.unitPrice);
+      _fishLines.fold<int>(
+          0, (sum, line) => sum + lineCents(line.qty, line.unitPrice)) /
+      100;
 
   double get _plannedPaymentAtCashier => switch (_paymentPlan) {
         PaymentPlan.cash => _amount,
         PaymentPlan.credit => 0,
         PaymentPlan.partialCredit =>
-          double.tryParse(_plannedPaidNowController.text) ?? 0,
+          parseTransactionNumber(_plannedPaidNowController.text, 2) ?? 0,
       };
 
   void _resetFormForNextListing() {
@@ -555,7 +598,8 @@ class _NewListingPageState extends State<NewListingPage> {
   }
 
   SaleType get _type {
-    final units = _fishLines.map((line) => line.unit).whereType<String>().toSet();
+    final units =
+        _fishLines.map((line) => line.unit).whereType<String>().toSet();
     if (units.length > 1 || units.contains('banyera')) return SaleType.mixed;
     return units.contains('kg') ? SaleType.retail : SaleType.wholesale;
   }
@@ -571,7 +615,7 @@ class _NewListingPageState extends State<NewListingPage> {
       builder: (context) =>
           _BuyerPicker(selected: _buyer, buyers: widget.buyers),
     );
-    if (selected != null) {
+    if (mounted && selected != null) {
       setState(() {
         _buyer = selected;
         _paymentPlan = PaymentPlan.cash;
@@ -597,20 +641,19 @@ class _NewListingPageState extends State<NewListingPage> {
       _toast('Only buyers marked credit-verified may request credit.');
       return;
     }
-    final lines = _fishLines
-        .map((line) {
-          final fish = widget.fishItems.firstWhere((item) => item.id == line.fishId);
-          return ListingLine(
-              fish: fish.name,
-              quantity: line.qty,
-              unit: line.unit!,
-              unitPrice: line.unitPrice);
-        })
-        .toList();
+    final lines = _fishLines.map((line) {
+      final fish =
+          widget.fishItems.firstWhere((item) => item.id == line.fishId);
+      return ListingLine(
+          fish: fish.name,
+          quantity: line.qty,
+          unit: line.unit!,
+          unitPrice: line.unitPrice);
+    }).toList();
     final matches = widget.listings
         .where(
           (item) =>
-          item.buyer.id == _buyer!.id &&
+              item.buyer.id == _buyer!.id &&
               DateTime.now().difference(item.createdAt) >= Duration.zero &&
               DateTime.now().difference(item.createdAt) <=
                   const Duration(minutes: 15) &&
@@ -638,16 +681,17 @@ class _NewListingPageState extends State<NewListingPage> {
                                 '${line.fish} — ${_number(line.quantity)} ${line.unit} × ${_peso(line.unitPrice)} = ${_peso(line.amount)}'))),
                         const Divider(),
                         _ReviewRow('SALE TOTAL', _peso(_amount), strong: true),
-                        _ReviewRow('PAYMENT TYPE',
-                            _paymentPlanLabel(_paymentPlan)),
+                        _ReviewRow(
+                            'PAYMENT TYPE', _paymentPlanLabel(_paymentPlan)),
                         _ReviewRow(_plannedPaymentLabel(_paymentPlan),
                             _peso(_plannedPaymentAtCashier)),
                         _ReviewRow('Balance after planned payment',
                             _peso(_amount - _plannedPaymentAtCashier),
                             strong: true),
                         const Text(
-                          'Plan is unconfirmed and is not saved in DAD payment records. The cashier verifies and records the actual payment.',
-                          style: TextStyle(fontSize: 12, color: Color(0xFF71817C)),
+                          'The cashier will see the buyer’s request and record the final payment or credit approval.',
+                          style:
+                              TextStyle(fontSize: 12, color: Color(0xFF71817C)),
                         ),
                         if (matches.isNotEmpty) ...[
                           const Padding(
@@ -675,6 +719,7 @@ class _NewListingPageState extends State<NewListingPage> {
     if (!mounted) return;
     setState(() => _reviewing = false);
     if (proceed != true) return;
+    // Keep the same retry ID after an upgrade or an uncertain save.
     final payloadKey = jsonEncode([
       widget.api.baseUrl,
       widget.api.listerId,
@@ -695,6 +740,12 @@ class _NewListingPageState extends State<NewListingPage> {
         clientTransactionId: retryId,
         buyerId: _buyer!.id,
         saleType: _type.name,
+        paymentPlan: _paymentPlan == PaymentPlan.partialCredit
+            ? "partial_credit"
+            : _paymentPlan.name,
+        plannedCash: _paymentPlan == PaymentPlan.partialCredit
+            ? _plannedPaymentAtCashier
+            : null,
         items: _fishLines
             .map((line) => ListingItemInput(
                 fishItemId: line.fishId!,
@@ -712,8 +763,8 @@ class _NewListingPageState extends State<NewListingPage> {
         if (matching.isEmpty)
           throw const MobileApiException(
               'Could not retrieve the confirmed receipt. Retry to reload it.');
-        listing = matching.first.withBuyerPaymentIntent(
-            _paymentPlan, _plannedPaymentAtCashier);
+        listing = matching.first
+            .withBuyerPaymentIntent(_paymentPlan, _plannedPaymentAtCashier);
       } else {
         listing = Listing(
           receiptNo: saved.receiptNumber,
@@ -965,12 +1016,13 @@ class _NewListingPageState extends State<NewListingPage> {
                                   items: widget.fishItems
                                       .toSet()
                                       .map((fish) => DropdownMenuItem(
-                                          value: fish.id, child: Text(fish.name)))
+                                          value: fish.id,
+                                          child: Text(fish.name)))
                                       .toList(),
                                   validator: (value) =>
                                       value == null ? 'Choose a fish' : null,
                                   onChanged: (value) =>
-                                       setState(() => line.fishId = value),
+                                      setState(() => line.fishId = value),
                                 ),
                                 const SizedBox(height: 8),
                                 Row(
@@ -987,47 +1039,36 @@ class _NewListingPageState extends State<NewListingPage> {
                                               decoration: const InputDecoration(
                                                   labelText: 'Quantity'),
                                               validator: (value) {
-                                                final n = double.tryParse(
-                                                    value ?? '');
-                                                if (n == null ||
-                                                    !n.isFinite ||
-                                                    n <= 0) {
-                                                  return 'Enter quantity';
-                                                }
-                                                return double.parse(
-                                                            n.toStringAsFixed(
-                                                                3)) !=
-                                                        n
-                                                    ? 'Use up to 3 decimal places'
+                                                return parseTransactionNumber(
+                                                            value ?? '', 3) ==
+                                                        null
+                                                    ? 'Enter a positive quantity with up to 3 decimals'
                                                     : null;
                                               })),
                                       const SizedBox(width: 8),
                                       Expanded(
-                                          child:
-                                              DropdownButtonFormField<String>(
-                                                  initialValue: line.unit,
-                                                  decoration:
-                                                      const InputDecoration(
-                                                          labelText: 'Unit'),
-                                                  items: const [
-                                                    DropdownMenuItem(
-                                                        value: 'kg',
-                                                        child:
-                                                            Text('Kilo (kg)')),
-                                                    DropdownMenuItem(
-                                                        value: 'tub',
-                                                        child: Text('Tub')),
-                                                    DropdownMenuItem(
-                                                        value: 'banyera',
-                                                        child: Text('Banyera'))
-                                                  ],
-                                                  validator: (value) => value ==
-                                                          null
+                                          child: DropdownButtonFormField<
+                                                  String>(
+                                              initialValue: line.unit,
+                                              decoration: const InputDecoration(
+                                                  labelText: 'Unit'),
+                                              items: const [
+                                                DropdownMenuItem(
+                                                    value: 'kg',
+                                                    child: Text('Kilo (kg)')),
+                                                DropdownMenuItem(
+                                                    value: 'tub',
+                                                    child: Text('Tub')),
+                                                DropdownMenuItem(
+                                                    value: 'banyera',
+                                                    child: Text('Banyera'))
+                                              ],
+                                              validator: (value) =>
+                                                  value == null
                                                       ? 'Choose a unit'
                                                       : null,
-                                                  onChanged: (value) =>
-                                                      setState(() => line.unit =
-                                                          value))),
+                                              onChanged: (value) => setState(
+                                                  () => line.unit = value))),
                                     ]),
                                 const SizedBox(height: 8),
                                 TextFormField(
@@ -1040,19 +1081,21 @@ class _NewListingPageState extends State<NewListingPage> {
                                         labelText: 'Price per selected unit',
                                         prefixText: '₱ '),
                                     validator: (value) {
-                                      final n = double.tryParse(value ?? '');
-                                      if (n == null || !n.isFinite || n <= 0)
-                                        return 'Enter a price';
-                                      return double.parse(
-                                                  n.toStringAsFixed(2)) !=
-                                              n
-                                          ? 'Use up to 2 decimal places'
+                                      final price = parseTransactionNumber(
+                                          value ?? '', 2);
+                                      if (price == null)
+                                        return 'Enter a positive price with up to 2 decimals';
+                                      final cents = lineCents(line.qty, price);
+                                      return line.qty > 0 &&
+                                              (cents < 1 ||
+                                                  cents > maxLineCents)
+                                          ? 'Line total must be ₱0.01 to ₱999,999,999.99'
                                           : null;
                                     }),
                                 Align(
                                     alignment: Alignment.centerRight,
                                     child: Text(
-                                        'Line total: ${_peso(line.qty * line.unitPrice)}',
+                                        'Line total: ${_peso(lineCents(line.qty, line.unitPrice) / 100)}',
                                         style: const TextStyle(
                                             fontWeight: FontWeight.w600))),
                               ])),
@@ -1087,7 +1130,8 @@ class _NewListingPageState extends State<NewListingPage> {
                             ),
                             DropdownMenuItem(
                               value: PaymentPlan.partialCredit,
-                              child: Text('Partial payment + remaining balance'),
+                              child:
+                                  Text('Partial payment + remaining balance'),
                             ),
                           ]
                         : const [
@@ -1123,8 +1167,8 @@ class _NewListingPageState extends State<NewListingPage> {
                     const SizedBox(height: 8),
                     TextFormField(
                       controller: _plannedPaidNowController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true),
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
                       onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(
                         labelText: 'Partial payment amount',
@@ -1134,15 +1178,12 @@ class _NewListingPageState extends State<NewListingPage> {
                         if (_paymentPlan != PaymentPlan.partialCredit) {
                           return null;
                         }
-                        final amount = double.tryParse(value ?? '');
+                        final amount = parseTransactionNumber(value ?? '', 2);
                         if (amount == null || !amount.isFinite || amount <= 0) {
                           return 'Enter an amount greater than zero';
                         }
                         if (amount >= _amount) {
                           return 'Amount must be less than the transaction total';
-                        }
-                        if (double.parse(amount.toStringAsFixed(2)) != amount) {
-                          return 'Use up to 2 decimal places';
                         }
                         return null;
                       },
@@ -1159,7 +1200,8 @@ class _NewListingPageState extends State<NewListingPage> {
                   const SizedBox(height: 8),
                   _InfoCard(
                     icon: Icons.info_outline_rounded,
-                    text: 'This is the buyer’s stated payment plan only. It is not saved in DAD payment records; the cashier confirms the actual amount and records the payment.',
+                    text:
+                        'The cashier will see the buyer’s request and confirm the payment or credit.',
                   ),
                   const SizedBox(height: 12),
                   const _InfoCard(
@@ -1169,7 +1211,8 @@ class _NewListingPageState extends State<NewListingPage> {
                   ),
                   const SizedBox(height: 23),
                   FilledButton.icon(
-                    onPressed: _busy || _reviewing ||
+                    onPressed: _busy ||
+                            _reviewing ||
                             widget.catalogBusy ||
                             widget.catalogError != null
                         ? null
@@ -1213,7 +1256,8 @@ class _NewListingPageState extends State<NewListingPage> {
 }
 
 class RecordsPage extends StatefulWidget {
-  const RecordsPage({super.key, required this.listings});
+  const RecordsPage({super.key, required this.listings, required this.api});
+  final MobileApiClient api;
   final List<Listing> listings;
 
   @override
@@ -1222,11 +1266,33 @@ class RecordsPage extends StatefulWidget {
 
 class _RecordsPageState extends State<RecordsPage> {
   String _query = '';
+  DateTimeRange? _dateRange;
+
+  Future<void> _chooseDates() async {
+    final now = DateUtils.dateOnly(DateTime.now());
+    final dates =
+        widget.listings.map((item) => DateUtils.dateOnly(item.createdAt));
+    final earliest =
+        dates.fold(now, (date, item) => item.isBefore(date) ? item : date);
+    final latest =
+        dates.fold(now, (date, item) => item.isAfter(date) ? item : date);
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(earliest.year - 1),
+      lastDate: DateTime(latest.year + 1, 12, 31),
+      initialDateRange: _dateRange,
+    );
+    if (mounted && range != null) setState(() => _dateRange = range);
+  }
 
   @override
   Widget build(BuildContext context) {
     final results = widget.listings.where((item) {
-      final q = _query.toLowerCase();
+      final date = DateUtils.dateOnly(item.createdAt);
+      final range = _dateRange;
+      if (range != null &&
+          (date.isBefore(range.start) || date.isAfter(range.end))) return false;
+      final q = _query.trim().toLowerCase();
       return item.buyer.name.toLowerCase().contains(q) ||
           item.receiptNo.toLowerCase().contains(q) ||
           item.fish.toLowerCase().contains(q);
@@ -1248,22 +1314,36 @@ class _RecordsPageState extends State<RecordsPage> {
             prefixIcon: Icon(Icons.search_rounded),
           ),
         ),
-        const SizedBox(height: 13),
-        const _DemoStrip(
-          text: 'Confirmed listings from the cashier database',
-        ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, children: [
+          OutlinedButton.icon(
+            onPressed: _chooseDates,
+            icon: const Icon(Icons.date_range_outlined),
+            label: Text(_dateRange == null
+                ? 'Filter dates'
+                : MaterialLocalizations.of(context)
+                        .formatShortDate(_dateRange!.start) +
+                    ' to ' +
+                    MaterialLocalizations.of(context)
+                        .formatShortDate(_dateRange!.end)),
+          ),
+          if (_dateRange != null)
+            TextButton(
+                onPressed: () => setState(() => _dateRange = null),
+                child: const Text('Clear dates')),
+        ]),
         const SizedBox(height: 16),
         if (results.isEmpty)
           const _EmptyState(
             icon: Icons.search_off_rounded,
             title: 'No matching listings',
-            detail: 'Try another buyer name or receipt number.',
+            detail: 'Try a different search or date range.',
           )
         else
           ...results.map(
             (listing) => _ListingTile(
               listing: listing,
-              onTap: () => _showRecord(context, listing),
+              onTap: () => _showRecord(context, listing, widget.api),
             ),
           ),
       ],
@@ -1271,7 +1351,7 @@ class _RecordsPageState extends State<RecordsPage> {
   }
 }
 
-void _showRecord(BuildContext context, Listing listing) {
+void _showRecord(BuildContext context, Listing listing, MobileApiClient api) {
   showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.white,
@@ -1280,13 +1360,21 @@ void _showRecord(BuildContext context, Listing listing) {
     ),
     isScrollControlled: true,
     builder: (context) =>
-        SingleChildScrollView(child: _RecordDetail(listing: listing)),
+        SingleChildScrollView(child: _RecordDetail(listing: listing, api: api)),
   );
 }
 
 class AccountPage extends StatelessWidget {
   const AccountPage(
-      {super.key, required this.connectionStatus, required this.listings});
+      {super.key,
+      required this.account,
+      required this.onSignOut,
+      required this.onRefresh,
+      required this.connectionStatus,
+      required this.listings});
+  final ListerAccount account;
+  final VoidCallback onSignOut;
+  final VoidCallback? onRefresh;
   final String connectionStatus;
   final List<Listing> listings;
 
@@ -1319,12 +1407,12 @@ class AccountPage extends StatelessWidget {
                   child: const Icon(Icons.person_rounded, size: 28, color: sea),
                 ),
                 const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Terminal Lister',
+                        account.name,
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
@@ -1333,7 +1421,7 @@ class AccountPage extends StatelessWidget {
                       ),
                       SizedBox(height: 4),
                       Text(
-                        'Lister · Bagontaas Fish Landing Terminal',
+                        account.id + ' · Lister',
                         style:
                             TextStyle(color: Color(0xFF71817C), fontSize: 13),
                       ),
@@ -1344,6 +1432,22 @@ class AccountPage extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 18),
+          const _SectionTitle(
+              title: 'About Landing Ledger',
+              subtitle: 'Bagontaas Fish Landing Terminal demo'),
+          const SizedBox(height: 8),
+          _DemoStrip(text: connectionStatus),
+          Wrap(spacing: 8, children: [
+            TextButton.icon(
+                onPressed: onRefresh,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Check connection')),
+            TextButton.icon(
+                onPressed: onSignOut,
+                icon: const Icon(Icons.logout),
+                label: const Text('Sign out')),
+          ]),
           const SizedBox(height: 18),
           const _SectionTitle(
               title: 'Today at a glance', subtitle: 'Listings saved today'),
@@ -1385,8 +1489,6 @@ class AccountPage extends StatelessWidget {
             ...listings
                 .take(5)
                 .map((listing) => _ListingTile(listing: listing)),
-          const SizedBox(height: 14),
-          _DemoStrip(text: connectionStatus),
         ],
       );
 }
@@ -1522,8 +1624,8 @@ class _BuyerPickerState extends State<_BuyerPicker> {
                               ),
                               title: Text(
                                 buyer.name,
-                                style:
-                                    const TextStyle(fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600),
                               ),
                               isThreeLine: true,
                               subtitle: Text(
@@ -1549,119 +1651,6 @@ class _BuyerPickerState extends State<_BuyerPicker> {
       ),
     );
   }
-}
-
-class _ReviewSheet extends StatelessWidget {
-  const _ReviewSheet({
-    required this.buyer,
-    required this.fish,
-    required this.type,
-    required this.quantity,
-    required this.unit,
-    required this.unitPrice,
-    required this.amount,
-    required this.seller,
-    required this.possibleDuplicate,
-  });
-  final Buyer buyer;
-  final String fish;
-  final SaleType type;
-  final double quantity;
-  final String unit;
-  final double unitPrice;
-  final double amount;
-  final String seller;
-  final bool possibleDuplicate;
-
-  @override
-  Widget build(BuildContext context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFD4DEDA),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 19),
-              const Text(
-                'Review before saving',
-                style: TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w700,
-                  color: ink,
-                ),
-              ),
-              const SizedBox(height: 5),
-              const Text(
-                'Check the buyer and quantity carefully.',
-                style: TextStyle(fontSize: 13, color: Color(0xFF71817C)),
-              ),
-              const SizedBox(height: 16),
-              if (possibleDuplicate) ...[
-                const _WarningCard(
-                  text:
-                      'Possible duplicate: a recent listing matches this buyer, sale type, and fish. Review the Records tab before continuing.',
-                ),
-                const SizedBox(height: 12),
-              ],
-              Container(
-                padding: const EdgeInsets.all(15),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF4F8F6),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Column(
-                  children: [
-                    _ReviewRow('Buyer', buyer.name),
-                    _ReviewRow('Buyer ID', buyer.id),
-                    _ReviewRow(
-                      'Sale',
-                      type == SaleType.wholesale ? 'Wholesale' : 'Retail',
-                    ),
-                    _ReviewRow('Fish', fish),
-                    _ReviewRow('Quantity', '${_number(quantity)} $unit'),
-                    _ReviewRow('Price per $unit', _peso(unitPrice)),
-                    _ReviewRow('Seller source', seller),
-                    const Divider(height: 18),
-                    _ReviewRow('TOTAL', _peso(amount), strong: true),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 13),
-              const _InfoCard(
-                icon: Icons.lock_outline_rounded,
-                text:
-                    'After saving, this listing cannot be edited by a lister. Use a correction request if needed.',
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(context, true),
-                icon: const Icon(Icons.cloud_upload_outlined),
-                label: const Text('Submit listing'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(54),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Center(child: Text('Go back and change details')),
-              ),
-            ],
-          ),
-        ),
-      );
 }
 
 class _ReceiptSheet extends StatelessWidget {
@@ -1754,13 +1743,15 @@ class _ReceiptSheet extends StatelessWidget {
                           _paymentPlanLabel(listing.paymentPlan!)),
                       _ReviewRow(_plannedPaymentLabel(listing.paymentPlan!),
                           _peso(listing.plannedPaymentAtCashier!)),
-                      _ReviewRow('Remaining balance (unconfirmed)',
-                          _peso(listing.amount - listing.plannedPaymentAtCashier!),
+                      _ReviewRow(
+                          'Remaining balance (unconfirmed)',
+                          _peso(listing.amount -
+                              listing.plannedPaymentAtCashier!),
                           strong: true),
                     ],
                     const SizedBox(height: 5),
                     const Text(
-                      'Payment plan is not saved in DAD. Cashier must verify and record actual payment.',
+                      'Buyer request sent. The cashier confirms the payment or credit.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 10, color: Color(0xFF71817C)),
                     ),
@@ -1802,7 +1793,8 @@ class _ReceiptSheet extends StatelessWidget {
 }
 
 class _RecordDetail extends StatelessWidget {
-  const _RecordDetail({required this.listing});
+  const _RecordDetail({required this.listing, required this.api});
+  final MobileApiClient api;
   final Listing listing;
 
   @override
@@ -1838,43 +1830,40 @@ class _RecordDetail extends StatelessWidget {
               _ReviewRow('Buyer ID', listing.buyer.id),
               ..._listingReceiptRows(listing),
               _ReviewRow('Sale total', _peso(listing.amount), strong: true),
-              if (listing.paymentPlan != null &&
-                  listing.plannedPaymentAtCashier != null) ...[
-                _ReviewRow('Payment Type',
-                    _paymentPlanLabel(listing.paymentPlan!)),
-                _ReviewRow(_plannedPaymentLabel(listing.paymentPlan!),
-                    _peso(listing.plannedPaymentAtCashier!)),
-                _ReviewRow('Remaining balance (unconfirmed)',
-                    _peso(listing.amount - listing.plannedPaymentAtCashier!),
-                    strong: true),
-              ] else ...[
-                const _WarningCard(
-                  text:
-                      'Payment details are not included in DAD listing history. Check the cashier’s payment record.',
-                ),
+              if (listing.paymentPlan case final plan?)
+                _ReviewRow('Buyer requested', _paymentPlanLabel(plan)),
+              if (listing.amountPaid case final paid?) ...[
+                _ReviewRow('Cash received by cashier', _peso(paid)),
+                _ReviewRow(
+                    'Remaining balance',
+                    _peso(
+                        listing.amount - paid < 0 ? 0 : listing.amount - paid)),
+                _ReviewRow(
+                    'Cashier status',
+                    listing.amount <= paid
+                        ? 'Paid'
+                        : listing.creditApproved
+                            ? 'On credit'
+                            : 'Awaiting payment'),
               ],
               _ReviewRow('Saved', _timeLabel(listing.createdAt)),
-              const SizedBox(height: 14),
-              const _WarningCard(
-                text:
-                    'Read-only listing. To fix a mistake, request an administrator-approved correction with a reason.',
-              ),
               const SizedBox(height: 12),
               TextButton.icon(
                   onPressed: () => _printListing(context, listing),
                   icon: const Icon(Icons.print_outlined),
                   label: const Text('Print receipt…')),
-              OutlinedButton.icon(
-                onPressed: () => _requestCorrection(context, listing),
-                icon: const Icon(Icons.edit_note_rounded),
-                label: const Text('Request a correction'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(50),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(15),
+              if ((listing.amountPaid ?? 0) == 0)
+                OutlinedButton.icon(
+                  onPressed: () => _requestCorrection(context, listing, api),
+                  icon: const Icon(Icons.edit_note_rounded),
+                  label: const Text('Request a correction'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(15),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -1888,14 +1877,16 @@ Future<void> _printListing(BuildContext context, Listing listing) async {
     _timeLabel(listing.createdAt),
     'Buyer: ${listing.buyer.name}',
     'Buyer ID: ${listing.buyer.id}',
-    if (listing.paymentPlan != null &&
-        listing.plannedPaymentAtCashier != null) ...[
-      'Payment Type: ${_paymentPlanLabel(listing.paymentPlan!)}',
+    if (listing.paymentPlan != null && listing.plannedCash != null) ...[
+      'Buyer requested: ${_paymentPlanLabel(listing.paymentPlan!)}',
       'Sale total: ${_peso(listing.amount)}',
-      '${_plannedPaymentLabel(listing.paymentPlan!)}: ${_peso(listing.plannedPaymentAtCashier!)}',
-      'Remaining balance (unconfirmed): ${_peso(listing.amount - listing.plannedPaymentAtCashier!)}',
-      'UNCONFIRMED: not saved to DAD payment records',
-      'Cashier verifies and records actual payment',
+      '${_plannedPaymentLabel(listing.paymentPlan!)}: ${_peso(listing.plannedCash!)}',
+      'Remaining balance (unconfirmed): ${_peso(listing.amount - listing.plannedCash!)}',
+      if (listing.amountPaid == null) 'Cashier confirms payment or credit',
+    ],
+    if (listing.amountPaid case final paid?) ...[
+      'Cash received: ${_peso(paid)}',
+      'Remaining balance: ${_peso(listing.amount > paid ? listing.amount - paid : 0)}',
     ],
     '------------------------------',
     ..._listingLines(listing).expand((item) => [
@@ -1917,8 +1908,7 @@ Future<void> _printListing(BuildContext context, Listing listing) async {
 }
 
 bool _sameFishLines(Listing listing, List<ListingLine> proposed) {
-  String signature(ListingLine line) =>
-      '${line.fish.trim().toLowerCase()}|'
+  String signature(ListingLine line) => '${line.fish.trim().toLowerCase()}|'
       '${line.quantity.toStringAsFixed(3)}|'
       '${line.unit.trim().toLowerCase()}|'
       '${line.unitPrice.toStringAsFixed(2)}';
@@ -1948,8 +1938,13 @@ List<Widget> _listingReceiptRows(Listing listing) => [
           _peso(line.amount))),
     ];
 
-Future<void> _requestCorrection(BuildContext context, Listing listing) async {
-  var field = listing.lines.length > 1 ? 'buyer_id' : 'quantity';
+Future<void> _requestCorrection(
+    BuildContext context, Listing listing, MobileApiClient api) async {
+  final lines = _listingLines(listing);
+  final canCorrectItems =
+      lines.length == 1 || lines.every((line) => line.id != null);
+  var field = canCorrectItems ? "quantity" : "buyer_id";
+  var lineIndex = 0;
   var replacement = '';
   var reason = '';
   final send = await showDialog<bool>(
@@ -1963,7 +1958,7 @@ Future<void> _requestCorrection(BuildContext context, Listing listing) async {
                 DropdownButtonFormField<String>(
                     initialValue: field,
                     items: [
-                      if (listing.lines.length <= 1) ...const [
+                      if (canCorrectItems) ...const [
                         DropdownMenuItem(
                             value: 'quantity', child: Text('Quantity')),
                         DropdownMenuItem(
@@ -1978,8 +1973,23 @@ Future<void> _requestCorrection(BuildContext context, Listing listing) async {
                           field = v!;
                           replacement = '';
                         })),
+                if (field != "buyer_id" && lines.length > 1)
+                  DropdownButtonFormField<int>(
+                    initialValue: lineIndex,
+                    decoration: const InputDecoration(labelText: "Fish line"),
+                    items: List.generate(
+                        lines.length,
+                        (index) => DropdownMenuItem(
+                              value: index,
+                              child: Text("${index + 1}. ${lines[index].fish}"),
+                            )),
+                    onChanged: (value) => update(() {
+                      lineIndex = value!;
+                      replacement = "";
+                    }),
+                  ),
                 TextField(
-                    key: ValueKey(field),
+                    key: ValueKey((field, lineIndex)),
                     decoration:
                         const InputDecoration(labelText: 'Proposed value'),
                     onChanged: (v) => update(() => replacement = v.trim())),
@@ -2001,16 +2011,22 @@ Future<void> _requestCorrection(BuildContext context, Listing listing) async {
             )),
   );
   if (send != true || !context.mounted) return;
-  final client = MobileApiClient();
   String message;
   try {
-    await client.requestCorrection(
-        listing.receiptNo, field, replacement, reason);
+    final precision = field == "quantity" ? 3 : 2;
+    final numeric = field == "quantity" || field == "unit_price";
+    final parsed =
+        numeric ? parseTransactionNumber(replacement, precision) : null;
+    if (numeric && parsed == null) {
+      throw MobileApiException(
+          "Enter a positive amount with up to $precision decimals.");
+    }
+    await api.requestCorrection(listing.receiptNo, field,
+        parsed?.toStringAsFixed(precision) ?? replacement, reason,
+        itemId: field == "buyer_id" ? null : lines[lineIndex].id);
     message = 'Correction request saved for administrator review.';
   } on MobileApiException catch (error) {
     message = 'Request unconfirmed. ${error.message}';
-  } finally {
-    client.close();
   }
   if (context.mounted)
     ScaffoldMessenger.of(context)
@@ -2250,108 +2266,6 @@ class _HeroMetric extends StatelessWidget {
       );
 }
 
-class _SaleTypeToggle extends StatelessWidget {
-  const _SaleTypeToggle({required this.value, required this.onChanged});
-  final SaleType value;
-  final ValueChanged<SaleType> onChanged;
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: const Color(0xFFE8EFEC),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          children: [
-            _SaleOption(
-              title: 'Wholesale',
-              unit: 'per tub',
-              icon: Icons.inventory_2_outlined,
-              selected: value == SaleType.wholesale,
-              onTap: () => onChanged(SaleType.wholesale),
-            ),
-            _SaleOption(
-              title: 'Retail',
-              unit: 'per kilo',
-              icon: Icons.shopping_basket_outlined,
-              selected: value == SaleType.retail,
-              onTap: () => onChanged(SaleType.retail),
-            ),
-          ],
-        ),
-      );
-}
-
-class _SaleOption extends StatelessWidget {
-  const _SaleOption({
-    required this.title,
-    required this.unit,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-  final String title;
-  final String unit;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) => Expanded(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(13),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 7),
-            decoration: BoxDecoration(
-              color: selected ? Colors.white : Colors.transparent,
-              borderRadius: BorderRadius.circular(13),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                        color: ink.withValues(alpha: .07),
-                        blurRadius: 9,
-                        offset: const Offset(0, 2),
-                      ),
-                    ]
-                  : [],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 18,
-                  color: selected ? sea : const Color(0xFF7C8B87),
-                ),
-                const SizedBox(width: 7),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: selected ? ink : const Color(0xFF62736E),
-                      ),
-                    ),
-                    Text(
-                      unit,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        color: Color(0xFF81908B),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-}
-
 class _AmountPreview extends StatelessWidget {
   const _AmountPreview({required this.amount, required this.unit});
   final double amount;
@@ -2409,41 +2323,6 @@ class _InfoCard extends StatelessWidget {
                   fontSize: 11,
                   height: 1.45,
                   color: Color(0xFF536661),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-}
-
-class _WarningCard extends StatelessWidget {
-  const _WarningCard({required this.text});
-  final String text;
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFF5E2),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFF3D99F)),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(
-              Icons.warning_amber_rounded,
-              size: 18,
-              color: Color(0xFF9A6D19),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                text,
-                style: const TextStyle(
-                  fontSize: 11,
-                  height: 1.45,
-                  color: Color(0xFF79591E),
                 ),
               ),
             ),
@@ -2537,7 +2416,7 @@ class _ListingTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '${listing.fish} · ${_number(listing.quantity)} ${listing.unit} · ${listing.receiptNo}',
+                        '${listing.fish} · ${listing.unit == 'mixed' ? 'Mixed units' : '${_number(listing.quantity)} ${listing.unit}'} · ${listing.receiptNo}',
                         style: const TextStyle(
                           fontSize: 10,
                           color: Color(0xFF71817C),
@@ -2663,54 +2542,12 @@ class _EmptyState extends StatelessWidget {
       );
 }
 
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({
-    required this.icon,
-    required this.title,
-    required this.value,
-  });
-  final IconData icon;
-  final String title;
-  final String value;
-  @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: sea, size: 19),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: ink,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 11, color: Color(0xFF71817C)),
-            ),
-          ],
-        ),
-      );
-}
-
 String _peso(double value) =>
     '₱${value.toStringAsFixed(2).replaceAllMapped(RegExp(r'(?<=\d)(?=(\d{3})+\.)'), (_) => ',')}';
-String _number(double value) => value == value.roundToDouble()
-    ? value.toStringAsFixed(0)
-    : value
-        .toStringAsFixed(2)
-        .replaceFirst(RegExp(r'0+$'), '')
-        .replaceFirst(RegExp(r'\.$'), '');
+String _number(double value) => value
+    .toStringAsFixed(3)
+    .replaceFirst(RegExp(r'0+$'), '')
+    .replaceFirst(RegExp(r'[.]$'), '');
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 String _todayLabel() {

@@ -2,7 +2,7 @@
 
 ## Current lister transaction flow
 
-One receipt can contain one or more fish lines. Each line stores its own catalog fish, quantity, unit (`kg`, `tub`, or `banyera`), and unit price; no weight or container conversion is inferred. The DAD mobile API writes all lines under one sale transaction and returns that receipt in listing history. The lister screen defaults to one fish line and can add more, so one-fish entries remain supported. Seller source is currently set to terminal stock by the app. Receipt printing requests a compact 80 mm paper size with height based on the receipt contents. MAD can also print the buyer's stated cash, credit, or partial-credit plan as an unconfirmed note; it does not send or persist payment information in DAD, and the cashier must verify and record actual payment.
+One receipt can contain one or more fish lines. Each line stores its own catalog fish, quantity, unit (`kg`, `tub`, or `banyera`), and unit price; no weight or container conversion is inferred. The DAD mobile API writes all lines under one sale transaction and returns that receipt in listing history. The lister screen defaults to one fish line and can add more, so one-fish entries remain supported. Seller source is currently set to terminal stock by the app. Receipt printing requests a compact 80 mm paper size with height based on the receipt contents. MAD sends the buyer's requested cash, credit, or partial-payment plan with the listing. The cashier records the actual cash received or approves full credit in DAD.
 
 Flutter/Dart Android app for the City Fish Landing Terminal lister workflow. The app is wired to the development API in the companion [DAD_Project](https://github.com/Azking2/DAD_Project) repo. New listings use buyer/fish records returned by DAD and are written by DAD into the same SQLite database the desktop application opens.
 
@@ -27,6 +27,16 @@ The diagram shows how the MAD Android app and DAD desktop app exchange listings 
    The execution-policy option applies to this PowerShell process. With the cashier already running on port 5097, the launcher checks its API and rebuilds and installs Landing Ledger with the saved pairing. Add `-DeviceId emulator-5554` if multiple devices are connected. Use `flutter devices` to find the actual device ID. If you want the launcher to build and start DAD from a checkout in another location, add `-DesktopProject 'C:\path\to\DAD_Project'`.
 4. Open **New list** and look for **Connected to the DAD demo database**. Submit a demo listing and find its receipt in the cashier's **Lister listings**.
 
+### Local lister sign-in
+
+| Demo lister | Staff ID | PIN |
+| --- | --- | --- |
+| Demo Lister 01 | STAFF-L01 | 1001 |
+| Demo Lister 02 | STAFF-L02 | 1002 |
+| Demo Lister 03 | STAFF-L03 | 1003 |
+
+Sign in when the app starts. Account shows the active lister, connection status, and a sign-out action. Each account loads its own Records. Use **Filter dates** in Records to narrow the history by transaction date. These local PINs are for the classroom demo. The DAD API still uses the workstation pairing key.
+
 ### Reopen or rebuild the mobile app
 
 For everyday testing, open the cashier EXE and tap **Landing Ledger** on the emulator. The installed build keeps its pairing across restarts. For a USB debugging phone, rerun the launcher after reconnecting the phone to restore ADB forwarding.
@@ -47,7 +57,7 @@ Plain `flutter run` installs a build without the API address and key. If **New l
 
    ```powershell
    flutter pub get
-   flutter run --dart-define=LISTLINK_API_BASE_URL=http://192.168.1.20:5097 --dart-define=LISTLINK_API_KEY=your-demo-key --dart-define=LISTLINK_LISTER_ID=STAFF-L01
+   flutter run --dart-define=LISTLINK_API_BASE_URL=http://192.168.1.20:5097 --dart-define=LISTLINK_API_KEY=your-demo-key
    ```
 
    Replace the example IP with the PC's actual LAN IP and use the exact same key as DAD. Do not use `localhost` on a physical phone. See [docs/api-contract.md](docs/api-contract.md) for configuration and the security boundary.
@@ -60,15 +70,14 @@ If `LISTLINK_API_BASE_URL` or `LISTLINK_API_KEY` is missing, catalog loading and
 - Refreshes the buyer and fish catalog when opening **New list**; a manual refresh action is also available so customer changes made in DAD become selectable without restarting MAD.
 - Captures one or more fish lines, selected buyer, price, and a buyer-declared payment plan for cashier review.
 - Reviews the details, calculates the line total, and sends a server-confirmed listing to DAD.
-- Shows DAD's receipt number after confirmation; the receipt can show the buyer-declared payment plan, but the cashier must verify and record actual payment in the desktop app.
+- Shows DAD's receipt number after confirmation; the receipt can show the buyer-declared payment plan, and the cashier's recorded payment or credit status appears in Records.
 - Reloads confirmed mobile receipts for the configured lister from desktop SQLite at startup and when opening Records. Recent duplicate warnings use this history.
 
 ## Current demo constraints
 
 - DAD supplies seed/demo data, not the terminal's live buyers or production records.
 - DAD's shared API key and HTTP are classroom demo controls only. The Android manifest permits cleartext HTTP for the trusted local-network test. Do not expose this API publicly or use real customer data.
-- The configured `STAFF-L01` is the DAD demo lister. Byahedor dropdown names are placeholders and must be confirmed before relying on them in evaluation.
-- No offline queue or commission calculation. Buyer-declared payment plans are shown on the immediate receipt only and are not saved in DAD or included in server history; full or partial credit is offered only for buyers marked credit-verified, and the cashier must verify each payment.
+- No offline queue or commission calculation. MAD offers credit requests for buyers marked credit-verified. The cashier makes the final decision in DAD.
 - For a production deployment, replace the demo key/HTTP with individual sign-in, role enforcement, TLS, and an approved server/database integration.
 
 ## Related repositories

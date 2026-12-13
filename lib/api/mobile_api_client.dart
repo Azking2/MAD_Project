@@ -140,7 +140,8 @@ class MobileApiClient {
   }
 
   Future<void> requestCorrection(
-      String receipt, String field, String replacement, String reason) async {
+      String receipt, String field, String replacement, String reason,
+      {int? itemId}) async {
     final response = await _request('POST', '/api/v1/mobile/corrections',
         body: jsonEncode({
           'receipt': receipt,
@@ -148,6 +149,7 @@ class MobileApiClient {
           'field': field,
           'replacement': replacement,
           'reason': reason,
+          if (itemId != null) 'transactionItemId': itemId,
         }));
     final result = _parseObject(response.body);
     if (result['id'] is! int || result['status'] != 'Pending') {
@@ -161,6 +163,8 @@ class MobileApiClient {
     required String buyerId,
     required String saleType,
     required List<ListingItemInput> items,
+    String? paymentPlan,
+    double? plannedCash,
   }) async {
     final payload = <String, dynamic>{
       'client_transaction_id': clientTransactionId,
@@ -172,6 +176,8 @@ class MobileApiClient {
       'unit': items.first.unit,
       'unit_price': items.first.toJson()['unit_price'],
       'seller_source': 'terminal',
+      if (paymentPlan != null) 'payment_plan': paymentPlan,
+      if (plannedCash != null) 'planned_cash': plannedCash,
       'items': items.map((item) => item.toJson()).toList(),
     };
     final response = await _request(

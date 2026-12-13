@@ -2,8 +2,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../lib/api/mobile_api_client.dart';
+import '../lib/transaction_amounts.dart';
 
 Future<void> main() async {
+  assert(parseTransactionNumber('1,234.125', 3) == 1234.125);
+  assert(parseTransactionNumber('.125', 3) == 0.125);
+  assert(parseTransactionNumber('1,23', 2) == null);
+  assert(parseTransactionNumber('1e2', 2) == null);
+  assert(parseTransactionNumber('1.2345', 3) == null);
+  assert(lineCents(0.125, 1) * 2 == 26);
+  assert(lineCents(0.001, 0.01) == 0);
   final requests = <HttpRequest>[];
   var malformed = false;
   var replay = false;
@@ -48,7 +56,9 @@ Future<void> main() async {
           body['fish_item_id'] != 'FISH-012' ||
           body['lister_id'] != 'STAFF-L01' ||
           body['unit'] != 'tub' ||
-          body['seller_source'] != 'terminal') {
+          body['seller_source'] != 'terminal' ||
+          body['payment_plan'] != 'credit' ||
+          (body['items'] as List).length != 2) {
         request.response.statusCode = HttpStatus.badRequest;
         request.response.write('Invalid payload');
       } else {
@@ -86,10 +96,19 @@ Future<void> main() async {
           clientTransactionId: 'ad393895-28e1-456c-88c6-a59657a2a606',
           buyerId: buyers.single.id,
           saleType: 'wholesale',
-          fishItemId: fish.single.id,
-          quantity: 2,
-          unitPrice: 1850,
-          sellerSource: 'terminal',
+          paymentPlan: 'credit',
+          items: [
+            ListingItemInput(
+                fishItemId: fish.single.id,
+                quantity: 2,
+                unit: 'tub',
+                unitPrice: 1850),
+            ListingItemInput(
+                fishItemId: fish.single.id,
+                quantity: 1,
+                unit: 'tub',
+                unitPrice: 1850),
+          ],
         );
     final saved = await submit();
     if (saved.replayed ||
@@ -113,13 +132,13 @@ Future<void> main() async {
     for (final operation in <Future<dynamic> Function()>[
       client.loadBuyers,
       () => client.submit(
-          clientTransactionId: 'test',
-          buyerId: 'test',
-          saleType: 'retail',
-          fishItemId: 'test',
-          quantity: 1,
-          unitPrice: 1,
-          sellerSource: 'terminal'),
+              clientTransactionId: 'test',
+              buyerId: 'test',
+              saleType: 'retail',
+              items: const [
+                ListingItemInput(
+                    fishItemId: 'test', quantity: 1, unit: 'kg', unitPrice: 1)
+              ]),
     ]) {
       try {
         await operation();
