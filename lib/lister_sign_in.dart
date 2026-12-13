@@ -78,7 +78,7 @@ class _ListerSignInGateState extends State<ListerSignInGate> {
                 Text('Landing Ledger',
                     style: Theme.of(context).textTheme.headlineMedium),
                 const SizedBox(height: 6),
-                const Text('Sign in to your demo lister account.'),
+                const Text('Sign in to your lister account.'),
                 const SizedBox(height: 24),
                 DropdownButtonFormField<ListerAccount>(
                   initialValue: _chosen,

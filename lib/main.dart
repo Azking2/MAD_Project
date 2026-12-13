@@ -245,7 +245,7 @@ class _ListerShellState extends State<ListerShell> {
     if (!_api.isConfigured) {
       setState(
         () => _catalogError =
-            'Start the connected demo on the cashier PC to pair this app and load buyers and fish.',
+            'Connect to the cashier PC to load buyers and fish.',
       );
       return;
     }
@@ -429,7 +429,6 @@ class HomePage extends StatelessWidget {
                     ),
                   ),
                   const Spacer(),
-                  const _DemoBadge(inverse: true),
                 ],
               ),
               const SizedBox(height: 23),
@@ -905,7 +904,7 @@ class _NewListingPageState extends State<NewListingPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
       children: [
-        _TopBar(),
+        const _TopBar(),
         const SizedBox(height: 25),
         const _SectionTitle(
           title: 'New listing',
@@ -919,7 +918,7 @@ class _NewListingPageState extends State<NewListingPage> {
         else
           const _DemoStrip(
             text:
-                'Connected to the DAD demo database · server confirms each save',
+                'Connected to the cashier database · server confirms each save',
           ),
         Align(
           alignment: Alignment.centerRight,
@@ -1378,7 +1377,7 @@ class _RecordsPageState extends State<RecordsPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
       children: [
-        _TopBar(),
+        const _TopBar(),
         const SizedBox(height: 25),
         const _SectionTitle(
           title: 'Records',
@@ -1513,7 +1512,7 @@ class AccountPage extends StatelessWidget {
           const SizedBox(height: 18),
           const _SectionTitle(
               title: 'About Landing Ledger',
-              subtitle: 'Bagontaas Fish Landing Terminal demo'),
+              subtitle: 'Bagontaas Fish Landing Terminal'),
           const SizedBox(height: 8),
           _DemoStrip(text: connectionStatus),
           Wrap(spacing: 8, children: [
@@ -2151,48 +2150,7 @@ class _TopBar extends StatelessWidget {
               ],
             ),
           ),
-          const _DemoBadge(),
         ],
-      );
-}
-
-class _DemoBadge extends StatelessWidget {
-  const _DemoBadge({this.inverse = false});
-  final bool inverse;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-        decoration: BoxDecoration(
-          color: inverse
-              ? Colors.white.withValues(alpha: .14)
-              : const Color(0xFFFFF3D9),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color:
-                    inverse ? const Color(0xFFFFD16A) : const Color(0xFFC28720),
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              'DEMO',
-              style: TextStyle(
-                fontSize: 9,
-                letterSpacing: .8,
-                fontWeight: FontWeight.w800,
-                color: inverse ? Colors.white : const Color(0xFF8C6118),
-              ),
-            ),
-          ],
-        ),
       );
 }
 
