@@ -14,17 +14,30 @@ The diagram shows how the MAD Android app and DAD desktop app exchange listings 
 
 ## Run the connected demo
 
-### Windows with an Android emulator or a USB debugging phone
+### Pair the Android app on Windows
 
-Start an emulator in Android Studio or attach an authorized USB debugging phone. In PowerShell, from this folder, run:
+1. Pull both repositories. In **DAD_Project**, open `builds\win-x64\ListLink.Desktop.exe` and keep the cashier open.
+2. Start an Android emulator in Android Studio or connect a USB debugging phone and authorize the PC.
+3. Open PowerShell in **MAD_Project** and run the launcher:
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-ConnectedDemo.ps1
+   ```
+
+   The execution-policy option applies to this PowerShell process. With the cashier already running on port 5097, the launcher checks its API and rebuilds and installs Landing Ledger with the saved pairing. Add `-DeviceId emulator-5554` if multiple devices are connected. Use `flutter devices` to find the actual device ID. If you want the launcher to build and start DAD from a checkout in another location, add `-DesktopProject 'C:\path\to\DAD_Project'`.
+4. Open **New list** and look for **Connected to the DAD demo database**. Submit a demo listing and find its receipt in the cashier's **Lister listings**.
+
+### Reopen or rebuild the mobile app
+
+For everyday testing, open the cashier EXE and tap **Landing Ledger** on the emulator. The installed build keeps its pairing across restarts. For a USB debugging phone, rerun the launcher after reconnecting the phone to restore ADB forwarding.
+
+After changing Flutter code, rerun the launcher or use this PowerShell command for hot reload on the emulator. This example assumes you have paired once on port 5097 and the cashier is running:
 
 ```powershell
-.\Start-ConnectedDemo.ps1
+flutter run -d emulator-5554 --dart-define-from-file="$env:LOCALAPPDATA\ListLinkDAD\android-pairing-5097.json" --dart-define=LISTLINK_ANDROID_EMULATOR=true
 ```
 
-The launcher builds and opens the cashier and installs Landing Ledger with matching settings. The paired Android emulator uses its host address `10.0.2.2`, which works across emulator restarts. A physical USB debugging phone uses ADB port forwarding. Keep the cashier open. Submit a listing from **New list** and find its receipt in **Lister listings**. After initial pairing, double-click the updated Windows cashier executable and open Landing Ledger on the emulator in either order. If the initial catalog connection fails, the app retries every five seconds. For a USB phone, rerun the launcher after reconnecting it. Pairing settings are saved under `%LOCALAPPDATA%\ListLinkDAD`. The default SQLite database is `listlink.db` in that folder.
-
-Use `-DesktopProject 'C:\path\to\DAD_Project'` for a different checkout location, or `-DeviceId emulator-5554` to choose between devices.
+Plain `flutter run` installs a build without the API address and key. If **New list** asks you to pair the app, rerun one of the commands above. The emulator build connects to the PC using `10.0.2.2`. Each Windows user has a local pairing file and demo database under `%LOCALAPPDATA%\ListLinkDAD`.
 
 ### Phone over trusted Wi-Fi
 
