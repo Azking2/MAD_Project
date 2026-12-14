@@ -1,4 +1,4 @@
-# MAD Project — Landing Ledger
+# MAD Project — ListLink
 
 ## Current lister transaction flow
 
@@ -24,7 +24,7 @@ The diagram shows how the MAD Android app and DAD desktop app exchange listings 
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-ConnectedDemo.ps1
    ```
 
-   The execution-policy option applies to this PowerShell process. With the cashier already running on port 5097, the launcher checks its API and rebuilds and installs Landing Ledger with the saved pairing. Add `-DeviceId emulator-5554` if multiple devices are connected. Use `flutter devices` to find the actual device ID. If you want the launcher to build and start DAD from a checkout in another location, add `-DesktopProject 'C:\path\to\DAD_Project'`.
+   The execution-policy option applies to this PowerShell process. With the cashier already running on port 5097, the launcher checks its API and rebuilds and installs ListLink with the saved pairing. Add `-DeviceId emulator-5554` if multiple devices are connected. Use `flutter devices` to find the actual device ID. If you want the launcher to build and start DAD from a checkout in another location, add `-DesktopProject 'C:\path\to\DAD_Project'`.
 4. Open **New list** and look for **Connected to the DAD demo database**. Submit a demo listing and find its receipt in the cashier's **Lister listings**.
 
 ### Local lister sign-in
@@ -39,7 +39,7 @@ Sign in when the app starts. Account shows the active lister, connection status,
 
 ### Reopen or rebuild the mobile app
 
-For everyday testing, open the cashier EXE and tap **Landing Ledger** on the emulator. The installed build keeps its pairing across restarts. For a USB debugging phone, rerun the launcher after reconnecting the phone to restore ADB forwarding.
+For everyday testing, open the cashier EXE and tap **ListLink** on the emulator. The installed build keeps its pairing across restarts. For a USB debugging phone, rerun the launcher after reconnecting the phone to restore ADB forwarding.
 
 After changing Flutter code, rerun the launcher or use this PowerShell command for hot reload on the emulator. This example assumes you have paired once on port 5097 and the cashier is running:
 

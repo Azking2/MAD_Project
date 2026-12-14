@@ -22,7 +22,7 @@ class FishLandingApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Landing Ledger',
+      title: 'ListLink',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -1511,7 +1511,7 @@ class AccountPage extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           const _SectionTitle(
-              title: 'About Landing Ledger',
+              title: 'About ListLink',
               subtitle: 'Bagontaas Fish Landing Terminal'),
           const SizedBox(height: 8),
           _DemoStrip(text: connectionStatus),
@@ -2131,7 +2131,7 @@ class _TopBar extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Landing Ledger',
+                  'ListLink',
                   style: TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 15,

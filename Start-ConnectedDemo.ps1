@@ -56,7 +56,7 @@ try {
         if ($LASTEXITCODE) { throw 'Android port forwarding failed.' }
     }
     & flutter run -d $DeviceId @flutterOptions --no-resident
-    if ($LASTEXITCODE) { throw 'Flutter could not launch Landing Ledger.' }
+    if ($LASTEXITCODE) { throw 'Flutter could not launch ListLink.' }
 } finally {
     Pop-Location
 }

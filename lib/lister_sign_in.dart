@@ -75,7 +75,7 @@ class _ListerSignInGateState extends State<ListerSignInGate> {
               shrinkWrap: true,
               padding: const EdgeInsets.all(24),
               children: [
-                Text('Landing Ledger',
+                Text('ListLink',
                     style: Theme.of(context).textTheme.headlineMedium),
                 const SizedBox(height: 6),
                 const Text('Sign in to your lister account.'),
